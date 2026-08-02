@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# OS/editor
+.DS_Store
+.idea/
+.vscode/
+
+# Secrets and raw data
+.env
+.env.*
+!.env.example
+data/raw/
+data/triage_agent/raw/
+
+# Generated artifacts
+outputs/
+reports/generated/
+*.log
+*.tmp
+
+# Model weights/checkpoints
+*.bin
+*.safetensors
+*.pt
+*.pth
+checkpoints/
+models/
