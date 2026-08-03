@@ -1,4 +1,4 @@
-"""Deterministic triage environment."""
+"""Deterministic environment for risk-stratified medical consultation."""
 
 from __future__ import annotations
 
@@ -6,12 +6,12 @@ import random
 from dataclasses import dataclass, field
 from typing import Any
 
-from .constants import ALLOWED_SLOTS
+from .constants import ALLOWED_SLOTS, TRACE_VERSION
 from .schemas import ValidationError, assert_valid_scenario, validate_ask_args, validate_submission
 
 
 @dataclass
-class TriageEnv:
+class ConsultationEnv:
     scenario: dict[str, Any]
     seed: int = 42
     max_asks: int = 3
@@ -28,7 +28,6 @@ class TriageEnv:
 
     def __post_init__(self) -> None:
         assert_valid_scenario(self.scenario)
-        self._facts_by_id = {fact["fact_id"]: fact for fact in self.scenario["hidden_facts"]}
         self._facts_by_slot: dict[str, list[dict[str, Any]]] = {}
         for fact in self.scenario["hidden_facts"]:
             self._facts_by_slot.setdefault(fact["slot"], []).append(fact)
@@ -53,7 +52,9 @@ class TriageEnv:
         return {
             "scenario_id": self.scenario["scenario_id"],
             "chief_complaint": self.scenario["chief_complaint"],
+            "patient_profile": self.scenario.get("patient_profile", {}),
             "initial_fact_ids": sorted(self.revealed_fact_ids),
+            "remaining_asks": self.remaining_asks,
         }
 
     @property
@@ -71,7 +72,8 @@ class TriageEnv:
         try:
             validate_ask_args({"slot": slot, "question": question})
         except ValidationError:
-            return self._error("malformed_question" if slot in ALLOWED_SLOTS else "unknown_slot", "ask_patient 参数不合法。")
+            code = "malformed_question" if slot in ALLOWED_SLOTS else "unknown_slot"
+            return self._error(code, "ask_patient 参数不合法。")
         if slot not in self.scenario["allowed_slots"]:
             return self._error("slot_not_allowed", "该槽位不允许在本场景中询问。")
         if slot in self.asked_slots:
@@ -83,32 +85,30 @@ class TriageEnv:
         fact = self._select_fact_for_slot(slot)
         self.asked_slots.append(slot)
         self.revealed_fact_ids.add(fact["fact_id"])
-        answer = self._select_answer_variant(fact)
         result = {
             "status": "revealed",
             "fact_id": fact["fact_id"],
             "slot": slot,
-            "answer": answer,
+            "answer": self._select_answer_variant(fact),
             "ask_count": self.ask_count,
             "remaining_asks": self.remaining_asks,
         }
         self.trace_events.append({"event": "ask_patient", "arguments": {"slot": slot, "question": question}, "result": result})
         return result
 
-    def submit_handoff(self, submission: dict[str, Any]) -> dict[str, Any]:
+    def submit_consultation(self, submission: dict[str, Any]) -> dict[str, Any]:
         if self.episode_closed:
             self.post_close_tool_calls += 1
             return self._error("episode_closed", "episode 已经关闭。")
         try:
             validate_submission(submission)
         except ValidationError as exc:
-            result = self._error("malformed_submission", str(exc))
             self.failed = True
-            return result
+            return self._error("malformed_submission", str(exc))
         self.submission = dict(submission)
         self.episode_closed = True
         result = {"status": "accepted", "submission_id": "sub_1", "episode_closed": True}
-        self.trace_events.append({"event": "submit_handoff", "arguments": self.submission, "result": result})
+        self.trace_events.append({"event": "submit_consultation", "arguments": self.submission, "result": result})
         return result
 
     def finalize_if_needed(self) -> None:
@@ -118,6 +118,7 @@ class TriageEnv:
 
     def trace(self) -> dict[str, Any]:
         return {
+            "trace_version": TRACE_VERSION,
             "scenario_id": self.scenario["scenario_id"],
             "environment": {
                 "asked_slots": list(self.asked_slots),
@@ -136,9 +137,8 @@ class TriageEnv:
         facts = self._facts_by_slot.get(slot)
         if facts:
             return facts[0]
-        fact_id = f"f_missing_{slot}"
         return {
-            "fact_id": fact_id,
+            "fact_id": f"f_missing_{slot}",
             "slot": slot,
             "value": "unknown_or_not_measured",
             "visibility": "hidden",
@@ -161,4 +161,3 @@ class TriageEnv:
         }
         self.trace_events.append({"event": "tool_error", "error_code": code, "message": message})
         return result
-

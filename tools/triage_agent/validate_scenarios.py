@@ -19,9 +19,17 @@ from triage_agent.schemas import format_issues, validate_scenario
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data_dir", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--data_dir", type=Path)
+    source.add_argument("--file", type=Path)
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
+
+    if args.file:
+        ok, scenarios = validate_file(args.file)
+        if args.strict and scenarios:
+            ok = validate_smoke_contract(scenarios) and ok
+        return 0 if ok else 1
 
     files = [args.data_dir / name for name in ("train.jsonl", "dev.jsonl", "test.jsonl")]
     all_scenarios: list[dict] = []
@@ -39,6 +47,36 @@ def main() -> int:
         ok = validate_global_contract(all_scenarios) and ok
 
     return 0 if ok else 1
+
+
+def validate_smoke_contract(scenarios: list[dict]) -> bool:
+    ok = True
+    if not 20 <= len(scenarios) <= 30:
+        print(f"[smoke] scenario count {len(scenarios)}, expected 20..30", file=sys.stderr)
+        ok = False
+    diagnoses = {item.get("gold", {}).get("primary_diagnosis_id") for item in scenarios}
+    diagnoses.discard(None)
+    if not 8 <= len(diagnoses) <= 12:
+        print(f"[smoke] diagnosis count {len(diagnoses)}, expected 8..12", file=sys.stderr)
+        ok = False
+    families: dict[str, list[dict]] = defaultdict(list)
+    by_id = {item.get("scenario_id"): item for item in scenarios}
+    for scenario in scenarios:
+        families[scenario.get("case_family_id", "")].append(scenario)
+        pair = by_id.get(scenario.get("counterfactual_pair_id"))
+        if pair is None or pair.get("counterfactual_pair_id") != scenario.get("scenario_id"):
+            print(f"[smoke] invalid counterfactual pair for {scenario.get('scenario_id')}", file=sys.stderr)
+            ok = False
+    invalid_families = [family for family, items in families.items() if len(items) != 2]
+    if invalid_families:
+        print(f"[smoke] families must contain exactly two scenarios: {invalid_families}", file=sys.stderr)
+        ok = False
+    non_silver = [item.get("scenario_id") for item in scenarios if not str(item.get("review", {}).get("status", "")).startswith("silver")]
+    if non_silver:
+        print(f"[smoke] scenarios must be explicitly marked silver: {non_silver}", file=sys.stderr)
+        ok = False
+    print(f"[smoke] scenarios={len(scenarios)}, families={len(families)}, diagnoses={len(diagnoses)}")
+    return ok
 
 
 def validate_file(path: Path) -> tuple[bool, list[dict]]:
@@ -121,4 +159,3 @@ def validate_global_contract(scenarios: list[dict]) -> bool:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
