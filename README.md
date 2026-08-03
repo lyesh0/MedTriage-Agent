@@ -122,26 +122,53 @@ Agent 相对单轮咨询模型的预注册成功条件：诊断 macro-F1 至少�
 
 ## 用开源种子构造银标数据
 
-生成脚本不会自动下载数据集。请先把已确认允许派生研究数据的 JSON/JSONL 文件放在 `data/raw/`，并创建许可证 manifest：
+生成脚本不会自动下载数据集，也不会在自动化测试里调用 DeepSeek。当前推荐主种子为 `FreedomIntelligence/Huatuo26M-Lite`，固定 revision：
 
-```json
-{
-  "dataset_name": "your-open-medical-dataset",
-  "dataset_version": "v1",
-  "license": "填写原始许可证",
-  "license_url": "https://填写许可证地址",
-  "derived_use_confirmed": true
-}
+```text
+90ce61699e90568db82cdce4c4035c6918d70aa6
 ```
+
+下载和校验：
+
+```bash
+python -m pip install -U huggingface_hub
+mkdir -p data/raw/huatuo26m_lite data/licenses
+
+hf download FreedomIntelligence/Huatuo26M-Lite \
+  --repo-type dataset \
+  --revision 90ce61699e90568db82cdce4c4035c6918d70aa6 \
+  --local-dir data/raw/huatuo26m_lite
+
+echo "84b849f07ab3b9517443f5efeb6c7230dcadf1f71ccaf41f3bf889e53618d4e8  data/raw/huatuo26m_lite/format_data.jsonl" \
+  | sha256sum --check
+
+curl -L https://www.apache.org/licenses/LICENSE-2.0.txt \
+  -o data/licenses/Apache-2.0.txt
+```
+
+在 `data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml` 写入许可证、revision、文件 hash、署名和派生用途确认。脚本支持嵌套 YAML manifest，关键字段是 `dataset.name`、`dataset.version`、`source.revision`、`license.declared_license`、`license.permits_derivative_works: true`、`license.permits_research_use: true`。
+
+先预处理和分层抽样，默认最多 3000 条：
+
+```bash
+python tools/triage_agent/prepare_huatuo26m_lite.py \
+  --input data/raw/huatuo26m_lite/format_data.jsonl \
+  --output data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
+  --report data/raw/huatuo26m_lite/prepare_manifest.json \
+  --verify-sha256
+```
+
+预处理会过滤低分、空字段、疑似 PII、广告/医院推荐、美容、纯购药剂量问题、重复问题，并只保留能映射到当前 10 类 smoke 诊断词表的种子。输出仍含筛选后的 `question/answer`，所以必须留在被 `.gitignore` 排除的 `data/raw/`。
 
 设置 `DEEPSEEK_API_KEY` 后运行：
 
 ```bash
 python tools/triage_agent/construct_silver_data.py \
-  --seed-input data/raw/meddialog_cn.jsonl \
-  --source-manifest data/raw/meddialog_cn.manifest.json \
-  --output-dir outputs/triage_agent/generated_silver \
-  --max-families 30 --save-seed-cards
+  --seed-input data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
+  --source-manifest data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml \
+  --output-dir outputs/triage_agent/huatuo_silver_smoke \
+  --max-families 30 \
+  --save-seed-cards
 ```
 
 默认读取 `question`/`answer` 字段，也支持 `--question-field`、`--answer-field`；常见的 `instruction`/`output`、`query`/`response` 和 `dialogue` 字段会自动尝试。`--dry-run` 只检查输入和许可证，不调用 API。输出病例是 `silver_generated_pending_clinical_review`，通过临床审核前不得进入正式 test。

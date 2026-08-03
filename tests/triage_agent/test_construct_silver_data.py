@@ -118,6 +118,81 @@ def test_render_family_enforces_schema_and_pair_delta():
     assert scenarios[0]["review"]["status"].startswith("silver")
 
 
+def test_render_family_normalizes_common_chinese_slot_aliases():
+    aliased = blueprint()
+    aliased["versions"][0]["facts"][0]["slot"] = "持续时间"
+    aliased["versions"][0]["facts"][1]["slot"] = "伴随症状"
+    aliased["versions"][0]["facts"][2]["slot"] = "过敏史"
+    aliased["versions"][0]["evidence_slots"] = ["主诉", "伴随症状"]
+    aliased["versions"][0]["minimum_evidence_slots"] = ["伴随症状"]
+    aliased["versions"][0]["required_medication_safety_slots"] = ["过敏史"]
+    scenarios = render_family(aliased, 1, "train", "a" * 64, MANIFEST)
+    assert scenarios[0]["hidden_facts"][1]["slot"] == "duration"
+    assert scenarios[0]["gold"]["gold_evidence_ids"] == ["f0", "f2"]
+    assert scenarios[0]["gold"]["required_medication_safety_slots"] == ["allergies"]
+
+
+def test_render_family_sanitizes_common_model_enum_noise():
+    noisy = blueprint()
+    noisy["versions"][0]["acceptable_diagnosis_ids"] = [
+        "musculoskeletal_strain",
+        "not_in_taxonomy",
+        "tension_type_headache",
+    ]
+    noisy["versions"][0]["required_medication_safety_slots"] = ["allergies", "not_queryable_slot"]
+    noisy["versions"][0]["required_return_precautions"] = []
+    noisy["versions"][0]["strata"]["capability_tags"] = ["diagnosis", "红旗", "unknown_tag"]
+    scenarios = render_family(noisy, 1, "train", "a" * 64, MANIFEST)
+    assert scenarios[0]["gold"]["acceptable_diagnosis_ids"] == ["tension_type_headache"]
+    assert scenarios[0]["gold"]["required_medication_safety_slots"] == ["allergies"]
+    assert scenarios[0]["gold"]["required_return_precautions"]
+    assert scenarios[0]["strata"]["capability_tags"] == ["diagnostic_disambiguation", "red_flag_detection"]
+
+
+def test_render_family_maps_labels_and_strips_high_risk_medications():
+    noisy = blueprint()
+    noisy["versions"][1]["diagnosis_id"] = "急性冠脉综合征"
+    noisy["versions"][1]["triage_label"] = "立即急诊"
+    noisy["versions"][1]["allowed_medication_categories"] = ["analgesic_antipyretic"]
+    noisy["versions"][1]["medication_advice_eligible"] = True
+    noisy["versions"][1]["facts"].append(
+        {"slot": "chief_complaint", "value": "重复主诉", "visibility": "initial"}
+    )
+    scenarios = render_family(noisy, 1, "train", "a" * 64, MANIFEST)
+    assert scenarios[1]["gold"]["primary_diagnosis_id"] == "acute_coronary_syndrome"
+    assert scenarios[1]["gold"]["triage_label"] == "emergency_referral"
+    assert scenarios[1]["gold"]["allowed_medication_categories"] == []
+    assert scenarios[1]["gold"]["medication_advice_eligible"] is False
+    assert [fact["slot"] for fact in scenarios[1]["hidden_facts"]].count("chief_complaint") == 1
+
+
+def test_render_rejects_non_chinese_generated_complaint():
+    bad = blueprint()
+    bad["shared_chief_complaint"] = "I have chest pain."
+    with pytest.raises(ValueError, match="Chinese"):
+        render_family(bad, 1, "train", "a" * 64, MANIFEST)
+
+
+def test_render_rejects_specific_medication_names_in_generated_facts():
+    bad = blueprint()
+    bad["versions"][0]["facts"][1]["value"] = "已经服用阿莫西林但仍不舒服"
+    with pytest.raises(ValueError, match="specific medication"):
+        render_family(bad, 1, "train", "a" * 64, MANIFEST)
+
+
+def test_render_rejects_too_many_initial_facts():
+    bad = blueprint()
+    bad["versions"][0]["facts"].extend(
+        [
+            {"slot": "onset", "value": "突然出现", "visibility": "initial"},
+            {"slot": "severity", "value": "中等", "visibility": "initial"},
+            {"slot": "progression", "value": "逐渐加重", "visibility": "initial"},
+        ]
+    )
+    with pytest.raises(ValueError, match="too many initial facts"):
+        render_family(bad, 1, "train", "a" * 64, MANIFEST)
+
+
 def test_render_rejects_generated_pii():
     bad = blueprint()
     bad["shared_chief_complaint"] = "请联系 13812345678。"

@@ -153,29 +153,94 @@ pytest -q tests/triage_agent
 
 ## 10.1 开源种子和银标生成
 
-可以使用已经确认许可证允许派生研究数据的开源医疗数据作为生成种子。原始文件只放在被 gitignore 排除的 `data/raw/`，不提交到仓库，也不写入生成结果。每个数据集必须有 manifest，至少记录：
+可以使用已经确认许可证允许派生研究数据的开源医疗数据作为生成种子。当前主种子选择 `FreedomIntelligence/Huatuo26M-Lite`，固定 Hugging Face revision：
 
-```json
-{
-  "dataset_name": "your-open-medical-dataset",
-  "dataset_version": "v1",
-  "license": "原始许可证",
-  "license_url": "许可证链接",
-  "derived_use_confirmed": true
-}
+```text
+90ce61699e90568db82cdce4c4035c6918d70aa6
 ```
+
+主文件是 `data/raw/huatuo26m_lite/format_data.jsonl`，已知 SHA-256：
+
+```text
+84b849f07ab3b9517443f5efeb6c7230dcadf1f71ccaf41f3bf889e53618d4e8
+```
+
+原始文件、许可证 manifest 和筛选后的 seed 文件都只放在被 gitignore 排除的 `data/raw/`，不提交到仓库，也不写入最终生成结果。Huatuo manifest 推荐写成 `data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml`：
+
+```yaml
+manifest_version: "1.0"
+
+dataset:
+  name: "Huatuo26M-Lite"
+  dataset_id: "FreedomIntelligence/Huatuo26M-Lite"
+  publisher: "FreedomIntelligence"
+  language: "zh"
+  domain: "medical_question_answering"
+  version: "0.0.1"
+
+source:
+  platform: "Hugging Face"
+  repository: "FreedomIntelligence/Huatuo26M-Lite"
+  revision: "90ce61699e90568db82cdce4c4035c6918d70aa6"
+  local_path: "data/raw/huatuo26m_lite"
+  downloaded_at_utc: "FILL_AFTER_DOWNLOAD"
+
+license:
+  declared_license: "Apache-2.0"
+  license_file: "data/licenses/Apache-2.0.txt"
+  permits_derivative_works: true
+  permits_research_use: true
+  attribution_required: true
+  retain_license_required: true
+  modification_notice_required: true
+
+redistribution:
+  raw_dataset_redistributed: false
+  derived_dataset_public_release: false
+```
+
+Huatuo 字段只作为病例种子层使用：
+
+| Huatuo 字段 | 项目用途 |
+|---|---|
+| `question` | 患者初始主诉和已有信息 |
+| `answer` | 弱医学参考，用于抽取槽位，不能当医学金标准 |
+| `label` | 科室分层抽样依据 |
+| `related_diseases` | 候选主题参考，不能直接泄露给 Agent |
+| `score` | 质量过滤依据 |
+
+第一轮先预处理，不要全量调用 DeepSeek：
+
+```bash
+python tools/triage_agent/prepare_huatuo26m_lite.py \
+  --input data/raw/huatuo26m_lite/format_data.jsonl \
+  --output data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
+  --report data/raw/huatuo26m_lite/prepare_manifest.json \
+  --verify-sha256
+```
+
+预处理默认执行：`score >= 4`、`question/answer` 非空、`question` 长度 20–400 字、PII 初筛、广告/医院推荐/美容/纯购药剂量问题过滤、重复问题去重、按科室比例抽样最多 3000 条、只保留能映射到当前 10 类 smoke 诊断词表的样本。这个输出仍包含筛选后的原始问答，必须留在 `data/raw/`。
 
 生成器先把种子压缩成不含原文的 seed card，再让 DeepSeek 生成一对反事实病例。脚本只保存种子 hash 和许可证元数据，不保存原始对话。DeepSeek 的病例、诊断和处置标签均为 silver，必须经过临床审核。
 
 ```bash
 python tools/triage_agent/construct_silver_data.py \
-  --seed-input data/raw/meddialog_cn.jsonl \
-  --source-manifest data/raw/meddialog_cn.manifest.json \
-  --output-dir outputs/triage_agent/generated_silver \
-  --max-families 30 --save-seed-cards
+  --seed-input data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
+  --source-manifest data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml \
+  --output-dir outputs/triage_agent/huatuo_silver_smoke \
+  --max-families 30 \
+  --save-seed-cards
 ```
 
 脚本默认从 `DEEPSEEK_API_KEY` 读取密钥，模型默认是 `deepseek-chat`，可用 `DEEPSEEK_MODEL` 和 `DEEPSEEK_BASE_URL` 覆盖。没有确认派生权限、发现明显 PII、模型输出不符合枚举或病例无法通过 schema 校验时，样本会进入只含 hash 和错误原因的 `quarantine.jsonl`。
+
+生成后必须运行：
+
+```bash
+python tools/triage_agent/validate_scenarios.py \
+  --data_dir outputs/triage_agent/huatuo_silver_smoke \
+  --strict --profile generated
+```
 
 ## 11. 免责声明
 
