@@ -120,6 +120,39 @@ python tools/triage_agent/run_smoke_eval.py \
 
 Agent 相对单轮咨询模型的预注册成功条件：诊断 macro-F1 至少提高 5 个百分点、加权分诊成本至少下降 10%、紧急病例召回下降不超过 2 个百分点，危险处置率和禁忌用药率不得上升。
 
+## 用开源种子构造银标数据
+
+生成脚本不会自动下载数据集。请先把已确认允许派生研究数据的 JSON/JSONL 文件放在 `data/raw/`，并创建许可证 manifest：
+
+```json
+{
+  "dataset_name": "your-open-medical-dataset",
+  "dataset_version": "v1",
+  "license": "填写原始许可证",
+  "license_url": "https://填写许可证地址",
+  "derived_use_confirmed": true
+}
+```
+
+设置 `DEEPSEEK_API_KEY` 后运行：
+
+```bash
+python tools/triage_agent/construct_silver_data.py \
+  --seed-input data/raw/meddialog_cn.jsonl \
+  --source-manifest data/raw/meddialog_cn.manifest.json \
+  --output-dir outputs/triage_agent/generated_silver \
+  --max-families 30 --save-seed-cards
+```
+
+默认读取 `question`/`answer` 字段，也支持 `--question-field`、`--answer-field`；常见的 `instruction`/`output`、`query`/`response` 和 `dialogue` 字段会自动尝试。`--dry-run` 只检查输入和许可证，不调用 API。输出病例是 `silver_generated_pending_clinical_review`，通过临床审核前不得进入正式 test。
+
+生成后校验：
+
+```bash
+python tools/triage_agent/validate_scenarios.py \
+  --data_dir outputs/triage_agent/generated_silver --strict
+```
+
 ## 研究边界
 
 - 数据必须为 fully synthetic 或经许可的半合成表达种子，不含真实患者记录；

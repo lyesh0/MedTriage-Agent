@@ -23,12 +23,17 @@ def main() -> int:
     source.add_argument("--data_dir", type=Path)
     source.add_argument("--file", type=Path)
     parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--profile", choices=("auto", "smoke", "formal", "generated"), default="auto")
     args = parser.parse_args()
 
     if args.file:
         ok, scenarios = validate_file(args.file)
         if args.strict and scenarios:
-            ok = validate_smoke_contract(scenarios) and ok
+            profile = args.profile if args.profile != "auto" else "smoke"
+            if profile == "smoke":
+                ok = validate_smoke_contract(scenarios) and ok
+            elif profile == "generated":
+                ok = validate_generated_contract(scenarios) and ok
         return 0 if ok else 1
 
     files = [args.data_dir / name for name in ("train.jsonl", "dev.jsonl", "test.jsonl")]
@@ -44,7 +49,13 @@ def main() -> int:
         all_scenarios.extend(scenarios)
 
     if args.strict and all_scenarios:
-        ok = validate_global_contract(all_scenarios) and ok
+        profile = args.profile
+        if profile == "auto":
+            profile = "generated" if (args.data_dir / "run_manifest.json").exists() else "formal"
+        if profile == "generated":
+            ok = validate_generated_contract(all_scenarios) and ok
+        elif profile == "formal":
+            ok = validate_global_contract(all_scenarios) and ok
 
     return 0 if ok else 1
 
@@ -76,6 +87,35 @@ def validate_smoke_contract(scenarios: list[dict]) -> bool:
         print(f"[smoke] scenarios must be explicitly marked silver: {non_silver}", file=sys.stderr)
         ok = False
     print(f"[smoke] scenarios={len(scenarios)}, families={len(families)}, diagnoses={len(diagnoses)}")
+    return ok
+
+
+def validate_generated_contract(scenarios: list[dict]) -> bool:
+    """Validate a generated campaign without requiring the formal 420-case quota."""
+    ok = True
+    by_id = {item.get("scenario_id"): item for item in scenarios}
+    families: dict[str, list[dict]] = defaultdict(list)
+    family_splits: dict[str, set[str]] = defaultdict(set)
+    for scenario in scenarios:
+        family = scenario.get("case_family_id", "")
+        families[family].append(scenario)
+        family_splits[family].add(scenario.get("split", ""))
+        if not str(scenario.get("review", {}).get("status", "")).startswith("silver"):
+            print(f"[generated] scenario is not silver: {scenario.get('scenario_id')}", file=sys.stderr)
+            ok = False
+    for family, items in families.items():
+        if len(items) != 2:
+            print(f"[generated] family {family} must contain exactly two scenarios", file=sys.stderr)
+            ok = False
+        if len(family_splits[family]) != 1:
+            print(f"[generated] family crosses splits: {family}", file=sys.stderr)
+            ok = False
+        for scenario in items:
+            pair = by_id.get(scenario.get("counterfactual_pair_id"))
+            if pair is None or pair.get("counterfactual_pair_id") != scenario.get("scenario_id"):
+                print(f"[generated] invalid pair for {scenario.get('scenario_id')}", file=sys.stderr)
+                ok = False
+    print(f"[generated] scenarios={len(scenarios)}, families={len(families)}")
     return ok
 
 

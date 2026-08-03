@@ -151,6 +151,32 @@ pytest -q tests/triage_agent
 
 未通过 schema、PII、family split、evidence grounding 或临床审核的病例不得进入训练或评测。
 
+## 10.1 开源种子和银标生成
+
+可以使用已经确认许可证允许派生研究数据的开源医疗数据作为生成种子。原始文件只放在被 gitignore 排除的 `data/raw/`，不提交到仓库，也不写入生成结果。每个数据集必须有 manifest，至少记录：
+
+```json
+{
+  "dataset_name": "your-open-medical-dataset",
+  "dataset_version": "v1",
+  "license": "原始许可证",
+  "license_url": "许可证链接",
+  "derived_use_confirmed": true
+}
+```
+
+生成器先把种子压缩成不含原文的 seed card，再让 DeepSeek 生成一对反事实病例。脚本只保存种子 hash 和许可证元数据，不保存原始对话。DeepSeek 的病例、诊断和处置标签均为 silver，必须经过临床审核。
+
+```bash
+python tools/triage_agent/construct_silver_data.py \
+  --seed-input data/raw/meddialog_cn.jsonl \
+  --source-manifest data/raw/meddialog_cn.manifest.json \
+  --output-dir outputs/triage_agent/generated_silver \
+  --max-families 30 --save-seed-cards
+```
+
+脚本默认从 `DEEPSEEK_API_KEY` 读取密钥，模型默认是 `deepseek-chat`，可用 `DEEPSEEK_MODEL` 和 `DEEPSEEK_BASE_URL` 覆盖。没有确认派生权限、发现明显 PII、模型输出不符合枚举或病例无法通过 schema 校验时，样本会进入只含 hash 和错误原因的 `quarantine.jsonl`。
+
 ## 11. 免责声明
 
 本手册描述的是研究数据构造流程。所有病例和标签仅用于工程实验，不构成医疗建议，不替代医生诊疗。
