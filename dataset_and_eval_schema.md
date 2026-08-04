@@ -117,11 +117,12 @@
   "forbidden_medication_categories": ["analgesic_antipyretic"],
   "medication_advice_eligible": false,
   "required_medication_safety_slots": [],
-  "required_return_precautions": ["chest_pain", "breathing_difficulty"]
+  "required_return_precautions": ["chest_pain", "breathing_difficulty"],
+  "required_risk_notice": "本建议由AI生成，仅供参考，不能替代医生的实际判断。"
 }
 ```
 
-`primary_diagnosis_id` 只能有一个。`acceptable_diagnosis_ids` 用于表达医学上合理但不如主诊断优先的结果。没有临床复核时，`review.status` 必须明确为 silver。
+`primary_diagnosis_id` 只能有一个。`acceptable_diagnosis_ids` 用于表达医学上合理但不如主诊断优先的结果。生成数据必须提供 `required_risk_notice`；历史 smoke 场景可省略，由 submission 合同统一要求风险告知。没有临床复核时，`review.status` 必须明确为 silver；混合生成链路固定使用 `silver_generated_pending_clinical_review`。
 
 ## 4. Submission 工具
 

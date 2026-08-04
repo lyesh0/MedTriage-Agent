@@ -221,7 +221,18 @@ python tools/triage_agent/prepare_huatuo26m_lite.py \
 
 预处理默认执行：`score >= 4`、`question/answer` 非空、`question` 长度 20–400 字、PII 初筛、广告/医院推荐/美容/纯购药剂量问题过滤、重复问题去重、按科室比例抽样最多 3000 条、只保留能映射到当前 10 类 smoke 诊断词表的样本。这个输出仍包含筛选后的原始问答，必须留在 `data/raw/`。
 
-生成器先把种子压缩成不含原文的 seed card，再让 DeepSeek 生成一对反事实病例。脚本只保存种子 hash 和许可证元数据，不保存原始对话。DeepSeek 的病例、诊断和处置标签均为 silver，必须经过临床审核。
+生成器不再让 DeepSeek 同时完成医学理解、反事实设计和标签分配。预处理脚本先产生受控 `candidate_diagnosis_ids`；本地规则据此选择一个病例 family 模板，并固定两个版本的语义槽位与所有医学标签。DeepSeek 只把宽泛主诉和规则声明的事实语义改写为中文患者表达。Huatuo 原始问答只在本地用于 PII/hash 检查，不发送给 DeepSeek，也不写入任何生成结果。
+
+确定性规则负责：
+
+- 10 个受控 `diagnosis_id`；
+- 四级分诊、就医行动和时间；
+- 药物类别 allowed/forbidden 全集边界，高风险版本禁止用药；
+- evidence fact ids、minimum evidence、返回条件和 AI 风险告知；
+- 两个版本共享主诉、只改变 1–2 个隐藏槽位且结果必须变化；
+- `silver_generated_pending_clinical_review` 审核状态。
+
+DeepSeek 返回中不允许出现诊断、分诊、处置、药物或 evidence 字段。模型输出缺字段、多字段、语义锚点缺失、隐藏事实提前泄漏、英文、PII、具体药名/剂量时，整个 family 进入 quarantine。
 
 ```bash
 python tools/triage_agent/construct_silver_data.py \
@@ -232,7 +243,9 @@ python tools/triage_agent/construct_silver_data.py \
   --save-seed-cards
 ```
 
-脚本默认从 `DEEPSEEK_API_KEY` 读取密钥，模型默认是 `deepseek-chat`，可用 `DEEPSEEK_MODEL` 和 `DEEPSEEK_BASE_URL` 覆盖。没有确认派生权限、发现明显 PII、模型输出不符合枚举或病例无法通过 schema 校验时，样本会进入只含 hash 和错误原因的 `quarantine.jsonl`。
+脚本默认从 `DEEPSEEK_API_KEY` 读取密钥，模型默认是 `deepseek-v4-flash`，可用 `DEEPSEEK_MODEL` 和 `DEEPSEEK_BASE_URL` 覆盖。请求使用官方 JSON Output 参数、`max_tokens=2048` 并关闭 thinking mode。没有确认派生权限、发现明显 PII、模型输出不符合表达合同、语义锚点校验失败或病例无法通过 schema/family/safety 校验时，样本会进入只含 hash 和错误原因的 `quarantine.jsonl`。
+
+建议先加 `--dry-run` 检查规则模板分布，再用 `--max-families 10` 做小批量。生成器默认处理每条 seed 后原子保存进度；网络中断后使用同一参数加 `--resume`。同一 source 默认最多尝试 2 次，连续失败 20 条会以退出码 3 停止，避免继续消耗预算。可按需要调整 `--max-source-attempts`、`--max-consecutive-failures`、`--retry-base-seconds` 和 `--retry-max-seconds`。
 
 生成后必须运行：
 

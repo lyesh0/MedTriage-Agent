@@ -171,13 +171,35 @@ python tools/triage_agent/construct_silver_data.py \
   --save-seed-cards
 ```
 
-默认读取 `question`/`answer` 字段，也支持 `--question-field`、`--answer-field`；常见的 `instruction`/`output`、`query`/`response` 和 `dialogue` 字段会自动尝试。`--dry-run` 只检查输入和许可证，不调用 API。输出病例是 `silver_generated_pending_clinical_review`，通过临床审核前不得进入正式 test。
+当前生成器采用混合架构：本地规则先依据预处理产生的 `candidate_diagnosis_ids` 选择病例模板，DeepSeek 只改写宽泛主诉和预先声明的事实语义；`diagnosis_id`、分诊、行动时限、用药边界、返回条件、证据和 AI 风险告知全部由 `triage_agent/generation_rules.py` 的版本化规则确定。Huatuo 原始 `question`/`answer` 不会发送给 DeepSeek，也不会写入输出。默认模型为 `deepseek-v4-flash`，并关闭 thinking mode；这个任务只是受控中文改写，不需要付费生成推理过程。
+
+DeepSeek 返回对象只能包含 `template_id`、`shared_chief_complaint` 和 `fact_expressions`。字段增删、语义锚点丢失、隐藏事实泄漏、英文、PII、具体药名/剂量或诊断与处置文本都会进入 `quarantine.jsonl`。API 的 429、5xx、SSL EOF 和断连会指数退避重试；默认每条 seed 后原子保存进度，可用 `--resume` 断点续跑。连续失败 20 条会停止，避免无效消耗 API 预算。
+
+常用的安全运行方式：
+
+```bash
+# 只检查许可证、候选主题和规则模板分布，不调用 API
+python tools/triage_agent/construct_silver_data.py \
+  --seed-input data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
+  --source-manifest data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml \
+  --max-families 30 --dry-run
+
+# 小批量生成；中断后加 --resume 继续
+python tools/triage_agent/construct_silver_data.py \
+  --seed-input data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
+  --source-manifest data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml \
+  --output-dir outputs/triage_agent/huatuo_silver_smoke \
+  --max-families 30 --max-retries 4 --save-seed-cards
+```
+
+`--max-families` 表示本次最多尝试的输入 seed 数，不保证全部成功。失败事件只记录 source hash、阶段、原因和尝试次数。输出目录已有生成结果时必须显式选择 `--resume` 或 `--overwrite`，防止误覆盖。所有生成病例的 `review.status` 固定为 `silver_generated_pending_clinical_review`，临床审核前不得称为 gold，也不得进入正式 test。
 
 生成后校验：
 
 ```bash
 python tools/triage_agent/validate_scenarios.py \
-  --data_dir outputs/triage_agent/generated_silver --strict
+  --data_dir outputs/triage_agent/huatuo_silver_smoke \
+  --strict --profile generated
 ```
 
 ## 研究边界

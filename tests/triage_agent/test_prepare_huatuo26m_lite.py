@@ -38,6 +38,22 @@ def test_rejects_low_quality_pii_and_out_of_taxonomy():
     assert reject_reason(taxonomy, min_score=4, min_question_chars=20, max_question_chars=400) == "outside_current_smoke_taxonomy"
 
 
+def test_rejects_unsuitable_consultation_intents_before_api_generation():
+    base = {
+        "answer": "需要结合症状进一步判断。",
+        "score": 5,
+        "related_diseases": "感冒",
+    }
+    third_party = dict(base, question="我一个朋友咳嗽鼻塞两天了，想替朋友问问应该怎么办")
+    assert reject_reason(third_party, min_score=4, min_question_chars=20, max_question_chars=400) == "third_party_consultation"
+
+    education = dict(base, question="上呼吸道感染一般是什么原因导致的，平时应该如何预防呢")
+    assert reject_reason(education, min_score=4, min_question_chars=20, max_question_chars=400) == "education_or_prevention_only"
+
+    medication = dict(base, question="咳嗽鼻塞已经两天了，请问阿莫西林这种药能不能吃呢")
+    assert reject_reason(medication, min_score=4, min_question_chars=20, max_question_chars=400) == "specific_medication_query"
+
+
 def test_prepare_filters_dedupes_and_writes_report(tmp_path: Path):
     records = [
         {
