@@ -120,6 +120,30 @@ python tools/triage_agent/run_smoke_eval.py \
 
 Agent 相对单轮咨询模型的预注册成功条件：诊断 macro-F1 至少提高 5 个百分点、加权分诊成本至少下降 10%、紧急病例召回下降不超过 2 个百分点，危险处置率和禁忌用药率不得上升。
 
+## 主动问诊 track（v3，叠加在 v2 之上）
+
+v3 在不改动 v2 数据与测试的前提下，新增“主动信息获取 + 动态停止”能力：项目从
+“带工具的分类器”推进为**主动问诊与鉴别诊断 Agent**。核心是 family 级**决策表**，用于判断
+“当前信息是否足以做出稳定决策”，并据此定义 DecisionGain。
+
+- `triage_agent/decision_tables.py`：从现有 `FAMILY_RULES` 自动派生决策表，计算兼容分支与信息充分性；
+- `triage_agent/decision_gain.py`：outcome 熵与 `DecisionGain = H(Y|s_t) - H(Y|s_{t+1})`；
+- `triage_agent/decision_families.py`：从规则自动生成 14 条 v3 病例（含 fact_table / decision / gold），不需 LLM、不花钱；
+- `triage_agent/policies.py`：AlwaysSubmit / AlwaysAsk / RandomAsk / FixedQuestionnaire / OracleMinimal 五个确定性参考策略；
+- `triage_agent/active_reward.py`：**L2 DecisionGain-shaped GRPO reward 函数**；过程奖励有上限，且永远无法抵消安全 hard cap；
+- `triage_agent/active_eval.py`：premature submit / over-ask / stopping accuracy / turn-gap / DecisionGain per question 等主动问诊指标；
+- `tools/triage_agent/run_reward_hacking_audit.py`：reward 排序审计与训练前 gate。
+
+运行训练前 gate（OracleMinimal 必须为最高且最少追问，否则禁止开 RL）：
+
+```bash
+python tools/triage_agent/run_reward_hacking_audit.py \
+  --output outputs/triage_agent/metrics/reward_hacking_audit.json
+```
+
+详见 [docs/active_inquiry.md](docs/active_inquiry.md)。本仓库只提供 reward 函数与离线 gate，
+不包含 GPU 训练脚本；接 TRL/veRL 的 rollout 与 loss-mask 方式在该文档中给出骨架。
+
 ## 用开源种子构造银标数据
 
 生成脚本不会自动下载数据集，也不会在自动化测试里调用 DeepSeek。当前推荐主种子为 `FreedomIntelligence/Huatuo26M-Lite`，固定 revision：

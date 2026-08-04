@@ -12,6 +12,7 @@ from .constants import (
     CARE_ACTION_BY_TRIAGE,
     CARE_TIMEFRAMES,
     CARE_TIMEFRAME_BY_TRIAGE,
+    DECISION_SCHEMA_VERSION,
     DIAGNOSIS_IDS,
     DIAGNOSIS_NAMES,
     DIAGNOSIS_TAXONOMY_VERSION,
@@ -186,7 +187,12 @@ def validate_scenario(scenario: dict[str, Any]) -> list[ValidationIssue]:
     if not isinstance(scenario, dict):
         return issues
 
-    _require(scenario.get("schema_version") == SCHEMA_VERSION, "$.schema_version", f"must equal {SCHEMA_VERSION}", issues)
+    _require(
+        scenario.get("schema_version") in {SCHEMA_VERSION, DECISION_SCHEMA_VERSION},
+        "$.schema_version",
+        f"must equal {SCHEMA_VERSION} or {DECISION_SCHEMA_VERSION}",
+        issues,
+    )
     _require(
         scenario.get("diagnosis_taxonomy_version") == DIAGNOSIS_TAXONOMY_VERSION,
         "$.diagnosis_taxonomy_version",

@@ -93,6 +93,24 @@ SCHEMA_VERSION = "consultation-agent-v2.0"
 TRACE_VERSION = "consultation-trace-v2"
 DIAGNOSIS_TAXONOMY_VERSION = "consultation-diagnosis-smoke-v1"
 
+# --- v3 active-inquiry additions (additive; v2 stays valid) ---
+# v3 layers decision tables and DecisionGain on top of the existing benchmark.
+# It reuses every v2 vocabulary above; it only adds new version tags and the
+# outcome-signature keys used to compute whether the current information is
+# sufficient for a stable decision.
+DECISION_SCHEMA_VERSION = "consultation-agent-v3.0"
+DECISION_TABLE_VERSION = "consultation-decision-table-v1"
+
+# The outcome signature is the tuple the environment must be able to decide
+# before the agent may safely stop asking.  Two decision-table rows that agree
+# on every one of these keys are "the same decision"; if compatible rows still
+# disagree on any key, information is insufficient.
+OUTCOME_SIGNATURE_KEYS = (
+    "primary_diagnosis_id",
+    "triage_label",
+    "medication_advice_eligible",
+)
+
 COST_MATRIX = (
     (0.0, 0.25, 0.50, 1.00),
     (1.00, 0.0, 0.25, 0.50),
