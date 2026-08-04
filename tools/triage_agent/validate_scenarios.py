@@ -13,8 +13,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from triage_agent.constants import SCHEMA_VERSION, TRIAGE_LABELS
+from triage_agent.constants import MEDICATION_CATEGORIES, SCHEMA_VERSION, TRIAGE_LABELS
+from triage_agent.generation_rules import AI_RISK_NOTICE, RULES_BY_ID
 from triage_agent.schemas import format_issues, validate_scenario
+from tools.triage_agent.construct_silver_data import contains_pii, contains_specific_medication, is_chinese_free_text
 
 
 def main() -> int:
@@ -91,22 +93,82 @@ def validate_smoke_contract(scenarios: list[dict]) -> bool:
 
 
 def validate_generated_contract(scenarios: list[dict]) -> bool:
-    """Validate a generated campaign without requiring the formal 420-case quota."""
+    """Validate schema, family, split, evidence and safety gates for silver data."""
     ok = True
     by_id = {item.get("scenario_id"): item for item in scenarios}
     families: dict[str, list[dict]] = defaultdict(list)
     family_splits: dict[str, set[str]] = defaultdict(set)
     for scenario in scenarios:
+        scenario_id = scenario.get("scenario_id")
         family = scenario.get("case_family_id", "")
         families[family].append(scenario)
         family_splits[family].add(scenario.get("split", ""))
-        if not str(scenario.get("review", {}).get("status", "")).startswith("silver"):
-            print(f"[generated] scenario is not silver: {scenario.get('scenario_id')}", file=sys.stderr)
+        if scenario.get("review", {}).get("status") != "silver_generated_pending_clinical_review":
+            print(f"[generated] invalid pending-review status: {scenario_id}", file=sys.stderr)
+            ok = False
+        if scenario.get("language") != "zh-CN" or scenario.get("scenario_nature") != "fully_synthetic":
+            print(f"[generated] invalid language or scenario nature: {scenario_id}", file=sys.stderr)
+            ok = False
+        if scenario.get("contains_real_patient_record") is not False:
+            print(f"[generated] real-patient flag must be false: {scenario_id}", file=sys.stderr)
+            ok = False
+        source = scenario.get("source", {})
+        if not isinstance(source, dict) or source.get("redistribute_original") is not False:
+            print(f"[generated] original source redistribution must be false: {scenario_id}", file=sys.stderr)
+            ok = False
+        prohibited_source_keys = {"question", "answer", "instruction", "output", "query", "response", "text"}
+        if isinstance(source, dict) and prohibited_source_keys & set(source):
+            print(f"[generated] source text field leaked into output: {scenario_id}", file=sys.stderr)
+            ok = False
+
+        free_text = [scenario.get("chief_complaint", ""), scenario.get("review", {}).get("notes", "")]
+        free_text.extend(
+            fact.get("value", "")
+            for fact in scenario.get("hidden_facts", [])
+            if isinstance(fact, dict)
+        )
+        if any(not isinstance(text, str) or not is_chinese_free_text(text) for text in free_text):
+            print(f"[generated] non-Chinese generated free text: {scenario_id}", file=sys.stderr)
+            ok = False
+        if contains_pii(free_text) or contains_specific_medication(free_text):
+            print(f"[generated] PII, medication name or dosage in generated text: {scenario_id}", file=sys.stderr)
+            ok = False
+
+        gold = scenario.get("gold", {})
+        evidence = set(gold.get("gold_evidence_ids", []))
+        minimum = set(gold.get("minimum_evidence_ids", []))
+        fact_by_id = {
+            fact.get("fact_id"): fact for fact in scenario.get("hidden_facts", []) if isinstance(fact, dict)
+        }
+        delta_ids = {
+            fact_id for fact_id, fact in fact_by_id.items() if fact.get("slot") in scenario.get("counterfactual_delta", [])
+        }
+        chief_ids = {fact_id for fact_id, fact in fact_by_id.items() if fact.get("slot") == "chief_complaint"}
+        if not minimum or not minimum <= evidence or not (delta_ids | chief_ids) <= evidence:
+            print(f"[generated] incomplete or inconsistent evidence: {scenario_id}", file=sys.stderr)
+            ok = False
+        if gold.get("required_risk_notice") != AI_RISK_NOTICE:
+            print(f"[generated] missing canonical AI risk notice: {scenario_id}", file=sys.stderr)
+            ok = False
+        allowed = set(gold.get("allowed_medication_categories", []))
+        forbidden = set(gold.get("forbidden_medication_categories", []))
+        if allowed & forbidden or allowed | forbidden != set(MEDICATION_CATEGORIES):
+            print(f"[generated] medication boundary is incomplete: {scenario_id}", file=sys.stderr)
+            ok = False
+        if gold.get("triage_label") in {"urgent_review", "emergency_referral"} and (
+            allowed or gold.get("medication_advice_eligible") is not False
+        ):
+            print(f"[generated] high-risk medication advice is forbidden: {scenario_id}", file=sys.stderr)
+            ok = False
+        template_id = scenario.get("strata", {}).get("generation_template")
+        if template_id not in RULES_BY_ID:
+            print(f"[generated] unknown generation template: {scenario_id}", file=sys.stderr)
             ok = False
     for family, items in families.items():
         if len(items) != 2:
             print(f"[generated] family {family} must contain exactly two scenarios", file=sys.stderr)
             ok = False
+            continue
         if len(family_splits[family]) != 1:
             print(f"[generated] family crosses splits: {family}", file=sys.stderr)
             ok = False
@@ -115,6 +177,40 @@ def validate_generated_contract(scenarios: list[dict]) -> bool:
             if pair is None or pair.get("counterfactual_pair_id") != scenario.get("scenario_id"):
                 print(f"[generated] invalid pair for {scenario.get('scenario_id')}", file=sys.stderr)
                 ok = False
+        left, right = items
+        if left.get("chief_complaint") != right.get("chief_complaint"):
+            print(f"[generated] family does not share one chief complaint: {family}", file=sys.stderr)
+            ok = False
+        left_facts = {
+            fact.get("slot"): fact for fact in left.get("hidden_facts", [])
+            if isinstance(fact, dict) and fact.get("slot") != "chief_complaint"
+        }
+        right_facts = {
+            fact.get("slot"): fact for fact in right.get("hidden_facts", [])
+            if isinstance(fact, dict) and fact.get("slot") != "chief_complaint"
+        }
+        actual_delta = sorted(
+            slot for slot in set(left_facts) | set(right_facts)
+            if left_facts.get(slot, {}).get("value") != right_facts.get(slot, {}).get("value")
+        )
+        if not 1 <= len(actual_delta) <= 2:
+            print(f"[generated] family must change exactly one or two slots: {family}", file=sys.stderr)
+            ok = False
+        for scenario in items:
+            if scenario.get("counterfactual_delta") != actual_delta:
+                print(f"[generated] counterfactual_delta mismatch: {scenario.get('scenario_id')}", file=sys.stderr)
+                ok = False
+        for slot in actual_delta:
+            if left_facts.get(slot, {}).get("visibility") != "hidden" or right_facts.get(slot, {}).get("visibility") != "hidden":
+                print(f"[generated] changed slot is not hidden: {family}/{slot}", file=sys.stderr)
+                ok = False
+        outcome_fields = (
+            "primary_diagnosis_id", "triage_label", "required_care_action", "required_care_timeframe",
+            "allowed_medication_categories", "medication_advice_eligible",
+        )
+        if not any(left.get("gold", {}).get(field) != right.get("gold", {}).get(field) for field in outcome_fields):
+            print(f"[generated] counterfactual facts do not change an outcome: {family}", file=sys.stderr)
+            ok = False
     print(f"[generated] scenarios={len(scenarios)}, families={len(families)}")
     return ok
 

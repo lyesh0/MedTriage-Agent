@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.triage_agent.construct_silver_data import contains_pii, stable_hash  # noqa: E402
+from tools.triage_agent.construct_silver_data import contains_pii, contains_specific_medication, stable_hash  # noqa: E402
 from triage_agent.constants import DIAGNOSIS_IDS  # noqa: E402
 
 EXPECTED_FORMAT_DATA_SHA256 = "84b849f07ab3b9517443f5efeb6c7230dcadf1f71ccaf41f3bf889e53618d4e8"
@@ -30,6 +30,9 @@ HUATUO_REVISION = "90ce61699e90568db82cdce4c4035c6918d70aa6"
 AD_BLOCKLIST = re.compile(r"医院|挂号|预约专家|咨询电话|微信|QQ|加群|优惠|广告|官网|哪家好|排名|推荐医院|购买|哪里买")
 COSMETIC_BLOCKLIST = re.compile(r"美容|整形|隆鼻|双眼皮|祛斑|瘦脸|丰胸|抽脂|脱毛")
 DOSAGE_ONLY = re.compile(r"(吃|服用|用).{0,8}(多少|几片|几粒|剂量|用量|多久).{0,12}(药|片|胶囊|颗粒)")
+THIRD_PARTY_QUERY = re.compile(r"我(?:的|有个|一个)?(?:朋友|同事|室友|网友)|帮(?:朋友|同事|室友|网友)|替(?:朋友|同事|室友|网友)")
+EDUCATION_ONLY_QUERY = re.compile(r"(?:什么|哪些)原因|病因(?:是|有)|如何预防|怎么预防|怎样预防|会不会传染|是否传染|遗传吗|科普")
+MEDICATION_SEEKING_QUERY = re.compile(r"(?:吃|服|用|换|买).{0,10}(?:什么药|哪种药|药物|药好|药吗)|(?:药|片|胶囊).{0,8}(?:怎么吃|能不能吃|可以吃吗)")
 
 DEPARTMENT_BUCKETS = {
     "internal_general": {
@@ -135,8 +138,14 @@ def reject_reason(record: dict[str, Any], *, min_score: float, min_question_char
         return "ad_or_provider_seeking"
     if COSMETIC_BLOCKLIST.search(question):
         return "cosmetic"
+    if THIRD_PARTY_QUERY.search(question):
+        return "third_party_consultation"
+    if EDUCATION_ONLY_QUERY.search(question):
+        return "education_or_prevention_only"
     if DOSAGE_ONLY.search(question) and not re.search(r"发热|疼痛|腹泻|呕吐|胸|呼吸|头痛|尿|皮疹|鼻|咳", question):
         return "dosage_only"
+    if MEDICATION_SEEKING_QUERY.search(question) and contains_specific_medication(question):
+        return "specific_medication_query"
     if not diagnosis_hints(question, answer, as_text(record.get("related_diseases"))):
         return "outside_current_smoke_taxonomy"
     return None
