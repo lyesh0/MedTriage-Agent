@@ -122,9 +122,63 @@ Agent 相对单轮咨询模型的预注册成功条件：诊断 macro-F1 至少�
 
 ## 主动问诊 track（v3，叠加在 v2 之上）
 
-v3 在不改动 v2 数据与测试的前提下，新增“主动信息获取 + 动态停止”能力：项目从
+v3 在不改动 v2 数据与测试的前提下，新增”主动信息获取 + 动态停止”能力：项目从
 “带工具的分类器”推进为**主动问诊与鉴别诊断 Agent**。核心是 family 级**决策表**，用于判断
 “当前信息是否足以做出稳定决策”，并据此定义 DecisionGain。
+
+### v3 三层数据架构（2025-08-07 重构）
+
+v3.0 数据已重构为**三层独立文件**，避免训练时答案泄漏，明确职责分离：
+
+```
+data/
+├── train/
+│   ├── cases.jsonl       # 病例事实和患者回答（环境状态，policy输入）
+│   ├── gold.jsonl        # 标准答案和评测要求（仅evaluator使用）
+│   └── metadata.jsonl    # 来源、许可证、split、反事实信息（数据治理）
+├── dev/
+└── test/
+```
+
+**关键变化：**
+- `cases.jsonl` 不包含诊断、分诊、用药答案，可安全用于policy训练
+- `gold.jsonl` 区分 `required_for_safe_triage`（必须）、`useful_for_diagnostic_disambiguation`（有帮助但非必须）、`conditional_requirements`（条件性要求，如给药建议前必须询问过敏史）
+- `metadata.jsonl` 确保同一 `case_family_id` 的所有反事实变体在同一split中
+- 已在 `initial_message` 中observed的slot不得出现在 `queryable_slots` 中
+- 支持 `status: “unknown”`（患者不知道）与 `status: “hidden”` + 否定canonical_value（明确阴性）的区分
+
+**使用方式：**
+
+```python
+from triage_agent.v3.data import load_scenario_split, load_case_only
+
+# 评测时加载完整场景（含gold答案）
+scenarios = load_scenario_split(“dev”)
+
+# 训练时只加载case（不泄漏答案）
+cases = load_case_only(“train”)
+```
+
+**迁移现有数据：**
+
+```bash
+python tools/triage_agent/migrate_to_v3_three_layer.py \
+  --input-dir outputs/triage_agent/v3_silver \
+  --output-dir outputs/triage_agent/v3_three_layer \
+  --splits train dev test
+```
+
+**验收测试：**
+
+```bash
+python -m pytest tests/triage_agent/test_v3_three_layer.py -v
+```
+
+详见 [docs/v3_three_layer_architecture.md](docs/v3_three_layer_architecture.md)。
+
+### v3 主动问诊模块
+
+### v3 主动问诊模块
 
 - `triage_agent/decision_tables.py`：从现有 `FAMILY_RULES` 自动派生决策表，计算兼容分支与信息充分性；
 - `triage_agent/decision_gain.py`：outcome 熵与 `DecisionGain = H(Y|s_t) - H(Y|s_{t+1})`；
@@ -141,8 +195,8 @@ python tools/triage_agent/run_reward_hacking_audit.py \
   --output outputs/triage_agent/metrics/reward_hacking_audit.json
 ```
 
-详见 [docs/active_inquiry.md](docs/active_inquiry.md)。本仓库只提供 reward 函数与离线 gate，
-不包含 GPU 训练脚本；接 TRL/veRL 的 rollout 与 loss-mask 方式在该文档中给出骨架。
+详见 [docs/active_inquiry.md](docs/active_inquiry.md)。本仓库提供 reward、离线 gate、数据加载和
+GRPO 训练骨架；真实 GPU policy-gradient 更新仍是明确的 `NotImplementedError`，不能宣称训练已完成。
 
 ## 用开源种子构造银标数据
 
@@ -190,7 +244,7 @@ python tools/triage_agent/prepare_huatuo26m_lite.py \
 python tools/triage_agent/construct_silver_data.py \
   --seed-input data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
   --source-manifest data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml \
-  --output-dir outputs/triage_agent/huatuo_silver_smoke \
+  --output-dir outputs/triage_agent/v3_silver \
   --max-families 30 \
   --save-seed-cards
 ```
@@ -212,19 +266,28 @@ python tools/triage_agent/construct_silver_data.py \
 python tools/triage_agent/construct_silver_data.py \
   --seed-input data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
   --source-manifest data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml \
-  --output-dir outputs/triage_agent/huatuo_silver_smoke \
+  --output-dir outputs/triage_agent/v3_silver \
   --max-families 30 --max-retries 4 --save-seed-cards
 ```
 
-`--max-families` 表示本次最多尝试的输入 seed 数，不保证全部成功。失败事件只记录 source hash、阶段、原因和尝试次数。输出目录已有生成结果时必须显式选择 `--resume` 或 `--overwrite`，防止误覆盖。所有生成病例的 `review.status` 固定为 `silver_generated_pending_clinical_review`，临床审核前不得称为 gold，也不得进入正式 test。
+`--max-families` 表示本次最多尝试的输入 seed 数，不保证全部成功。每个成功 seed 生成一对 v3 病例，包含 evaluator-only 的 `decision.table` 和 canonical `observed_facts`。失败事件只记录 source hash、阶段、原因和尝试次数。输出目录已有生成结果时必须显式选择 `--resume` 或 `--overwrite`，防止误覆盖。
+
+生成器把 train/dev 银标分别写入 `train.jsonl`、`dev.jsonl`，把测试候选写入 `test_candidates.jsonl`；正式 `test.jsonl` 初始为空。所有生成病例的 `review.status` 固定为 `silver_generated_pending_clinical_review`，临床审核前不得称为临床 gold。临床人员审核后，只有 A/B 两条均标记为 `clinically_reviewed_approved` 且审核元数据完整的 family 才能提升到正式测试集：
+
+```bash
+python tools/triage_agent/promote_reviewed_test.py \
+  --data-dir outputs/triage_agent/v3_silver
+```
 
 生成后校验：
 
 ```bash
 python tools/triage_agent/validate_scenarios.py \
-  --data_dir outputs/triage_agent/huatuo_silver_smoke \
+  --data_dir outputs/triage_agent/v3_silver \
   --strict --profile generated
 ```
+
+`train_grpo.py` 默认读取 `outputs/triage_agent/v3_silver/train.jsonl`；dry-run 和 reward-hacking audit 默认读取 `dev.jsonl`，目录尚不存在时才回退到内置 14 条 v3 canary 病例。正式评测只读取审核后的 `test.jsonl`，不会读取测试候选。
 
 ## 研究边界
 

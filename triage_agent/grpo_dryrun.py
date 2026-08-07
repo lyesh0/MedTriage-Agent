@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from .active_reward import shaped_reward
-from .decision_families import build_all_scenarios
 from .decision_gain import rank_slots_by_eig
 from .decision_tables import (
     compatible_rows,
@@ -37,6 +36,7 @@ from .environment import ConsultationEnv
 from .evaluation import build_submission, question_for_slot
 from .reward import score_trace
 from .rollout import GenResult, Rollout, run_episode
+from .scenario_data import load_scenario_split
 
 
 def _fake_tokenize(text: str) -> tuple[int, ...]:
@@ -154,8 +154,11 @@ def sample_group(policy_seed: int, scenario: dict[str, Any], group_size: int, ex
 
 
 def dry_run(group_size: int = 8, seed: int = 0, explore: float = 0.5,
-            zero_std_threshold: float = 0.30) -> dict[str, Any]:
-    scenarios = build_all_scenarios()
+            zero_std_threshold: float = 0.30,
+            scenarios: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    scenarios = scenarios if scenarios is not None else load_scenario_split(
+        "dev", allow_builtin_fallback=True
+    )
     groups = 0
     zero_std_groups = 0
     all_component_rewards = {"triage": [], "diagnosis": [], "management": []}

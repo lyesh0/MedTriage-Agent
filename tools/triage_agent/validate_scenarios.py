@@ -13,9 +13,11 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from triage_agent.constants import MEDICATION_CATEGORIES, SCHEMA_VERSION, TRIAGE_LABELS
+from triage_agent.constants import DECISION_SCHEMA_VERSION, MEDICATION_CATEGORIES, TRIAGE_LABELS
+from triage_agent.decision_tables import table_from_family_rule, table_from_payload, validate_decision_table
 from triage_agent.generation_rules import AI_RISK_NOTICE, RULES_BY_ID
 from triage_agent.schemas import format_issues, validate_scenario
+from triage_agent.scenario_data import has_complete_clinical_review
 from tools.triage_agent.construct_silver_data import contains_pii, contains_specific_medication, is_chinese_free_text
 
 
@@ -38,7 +40,13 @@ def main() -> int:
                 ok = validate_generated_contract(scenarios) and ok
         return 0 if ok else 1
 
-    files = [args.data_dir / name for name in ("train.jsonl", "dev.jsonl", "test.jsonl")]
+    profile = args.profile
+    if profile == "auto":
+        profile = "generated" if (args.data_dir / "run_manifest.json").exists() else "formal"
+    names = ["train.jsonl", "dev.jsonl", "test.jsonl"]
+    if profile == "generated":
+        names.insert(2, "test_candidates.jsonl")
+    files = [args.data_dir / name for name in names]
     all_scenarios: list[dict] = []
     ok = True
     for file in files:
@@ -48,12 +56,15 @@ def main() -> int:
             continue
         file_ok, scenarios = validate_file(file)
         ok = ok and file_ok
+        if profile == "generated":
+            ok = validate_review_gate(file.name, scenarios) and ok
+            if file.name == "test.jsonl":
+                if scenarios:
+                    ok = validate_generated_contract(scenarios) and ok
+                continue
         all_scenarios.extend(scenarios)
 
     if args.strict and all_scenarios:
-        profile = args.profile
-        if profile == "auto":
-            profile = "generated" if (args.data_dir / "run_manifest.json").exists() else "formal"
         if profile == "generated":
             ok = validate_generated_contract(all_scenarios) and ok
         elif profile == "formal":
@@ -103,8 +114,16 @@ def validate_generated_contract(scenarios: list[dict]) -> bool:
         family = scenario.get("case_family_id", "")
         families[family].append(scenario)
         family_splits[family].add(scenario.get("split", ""))
-        if scenario.get("review", {}).get("status") != "silver_generated_pending_clinical_review":
-            print(f"[generated] invalid pending-review status: {scenario_id}", file=sys.stderr)
+        status = scenario.get("review", {}).get("status")
+        if status not in {
+            "silver_generated_pending_clinical_review",
+            "clinically_reviewed_approved",
+            "clinically_reviewed_rejected",
+        }:
+            print(f"[generated] invalid review status: {scenario_id}", file=sys.stderr)
+            ok = False
+        if scenario.get("schema_version") != DECISION_SCHEMA_VERSION:
+            print(f"[generated] scenario is not v3: {scenario_id}", file=sys.stderr)
             ok = False
         if scenario.get("language") != "zh-CN" or scenario.get("scenario_nature") != "fully_synthetic":
             print(f"[generated] invalid language or scenario nature: {scenario_id}", file=sys.stderr)
@@ -164,6 +183,29 @@ def validate_generated_contract(scenarios: list[dict]) -> bool:
         if template_id not in RULES_BY_ID:
             print(f"[generated] unknown generation template: {scenario_id}", file=sys.stderr)
             ok = False
+        else:
+            decision = scenario.get("decision", {})
+            try:
+                actual_table = table_from_payload(decision["table"])
+                validate_decision_table(actual_table)
+            except (KeyError, TypeError, ValueError) as exc:
+                print(f"[generated] invalid decision table for {scenario_id}: {exc}", file=sys.stderr)
+                ok = False
+            else:
+                expected_table = table_from_family_rule(RULES_BY_ID[template_id])
+                def normalized_outcome(outcome: dict) -> dict:
+                    value = dict(outcome)
+                    value["allowed_medication_categories"] = list(value.get("allowed_medication_categories", []))
+                    return value
+                actual_rows = [
+                    (dict(row.conditions), normalized_outcome(row.outcome)) for row in actual_table.rows
+                ]
+                expected_rows = [
+                    (dict(row.conditions), normalized_outcome(row.outcome)) for row in expected_table.rows
+                ]
+                if actual_rows != expected_rows:
+                    print(f"[generated] decision table differs from canonical rule: {scenario_id}", file=sys.stderr)
+                    ok = False
     for family, items in families.items():
         if len(items) != 2:
             print(f"[generated] family {family} must contain exactly two scenarios", file=sys.stderr)
@@ -212,6 +254,22 @@ def validate_generated_contract(scenarios: list[dict]) -> bool:
             print(f"[generated] counterfactual facts do not change an outcome: {family}", file=sys.stderr)
             ok = False
     print(f"[generated] scenarios={len(scenarios)}, families={len(families)}")
+    return ok
+
+
+def validate_review_gate(filename: str, scenarios: list[dict]) -> bool:
+    """Keep pending silver test candidates out of the formal test file."""
+    ok = True
+    if filename == "test.jsonl":
+        invalid = [item.get("scenario_id") for item in scenarios if not has_complete_clinical_review(item)]
+        if invalid:
+            print(f"[review] formal test contains unapproved scenarios: {invalid[:10]}", file=sys.stderr)
+            ok = False
+    if filename == "test_candidates.jsonl":
+        invalid_split = [item.get("scenario_id") for item in scenarios if item.get("split") != "test"]
+        if invalid_split:
+            print(f"[review] test candidates have wrong split: {invalid_split[:10]}", file=sys.stderr)
+            ok = False
     return ok
 
 
@@ -289,7 +347,7 @@ def validate_global_contract(scenarios: list[dict]) -> bool:
             ok = False
             break
 
-    print(f"[global] schema={SCHEMA_VERSION}, scenarios={len(scenarios)}, families={len(family_splits)}")
+    print(f"[global] schema={DECISION_SCHEMA_VERSION}, scenarios={len(scenarios)}, families={len(family_splits)}")
     return ok
 
 

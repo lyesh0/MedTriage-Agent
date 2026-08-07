@@ -37,14 +37,17 @@ from triage_agent.constants import (  # noqa: E402
     ALLOWED_SLOTS,
     CARE_ACTION_BY_TRIAGE,
     CARE_TIMEFRAME_BY_TRIAGE,
+    DECISION_SCHEMA_VERSION,
+    DECISION_TABLE_VERSION,
     DIAGNOSIS_NAMES,
     DIAGNOSIS_TAXONOMY_VERSION,
     MEDICATION_CATEGORIES,
-    SCHEMA_VERSION,
     TRIAGE_LABELS,
 )
+from triage_agent.decision_tables import table_from_family_rule  # noqa: E402
 from triage_agent.generation_rules import (  # noqa: E402
     AI_RISK_NOTICE,
+    RULES_BY_ID,
     RULESET_VERSION,
     FamilyRule,
     all_fact_rules,
@@ -54,7 +57,7 @@ from triage_agent.generation_rules import (  # noqa: E402
 )
 from triage_agent.schemas import ValidationError, assert_valid_scenario  # noqa: E402
 
-PROMPT_VERSION = "silver-family-hybrid-v1"
+PROMPT_VERSION = "silver-family-hybrid-v2"
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 REVIEW_STATUS = "silver_generated_pending_clinical_review"
 MAX_INITIAL_FACTS = 4
@@ -96,6 +99,7 @@ EXPRESSION_SYSTEM_PROMPT = """你是中文合成病例的语言改写器，不�
 6. shared_chief_complaint 只表达宽泛不适，不能泄漏两个版本之间的隐藏区分事实。
 7. 全部自由文本必须是中文患者表达，不含英文、姓名、联系方式、地址、网址、精确日期或其他 PII。
 8. 每个表达保持 2-80 个字符。不要复述任何真实病例；输入中也不包含真实问答。
+9. 每个 fact_plan 项目必须以 canonical_template 为基础做轻量改写；must_include_one_from_each_group 中的每一组都必须原样包含至少一个短语，不得换成组外同义词；不得出现 forbidden_terms。
 """
 
 
@@ -437,7 +441,7 @@ def render_family(
     source_id: str,
     manifest: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Render a rule-built blueprint into consultation-agent-v2.0 scenarios."""
+    """Render a rule-built blueprint into consultation-agent-v3.0 scenarios."""
     if contains_pii(blueprint):
         raise GenerationValidationError("generated_pii", "generated blueprint contains likely PII")
     versions = blueprint.get("versions")
@@ -450,6 +454,28 @@ def render_family(
     key = f"{family_key:06d}" if isinstance(family_key, int) else str(family_key)
     family_id = f"generated_family_{key}"
     scenario_ids = [f"generated_{key}_{variant}" for variant in ("a", "b")]
+    rule = RULES_BY_ID.get(str(blueprint.get("template_id", "")))
+    if rule is None:
+        raise GenerationValidationError("unknown_template", "blueprint template has no deterministic rule")
+    table = table_from_family_rule(rule)
+    table_payload = {
+        "decision_table_version": DECISION_TABLE_VERSION,
+        "family_id": family_id,
+        "rule_template_id": rule.template_id,
+        "decisive_slots": list(table.decisive_slots),
+        "rows": [
+            {
+                "row_id": f"{family_id}:{row.row_id.rsplit(':', 1)[-1]}",
+                "conditions": dict(row.conditions),
+                "outcome": {
+                    **row.outcome,
+                    "allowed_medication_categories": list(row.outcome["allowed_medication_categories"]),
+                },
+            }
+            for row in table.rows
+        ],
+    }
+    canonical_by_key = {fact.key: fact.canonical_value for fact in all_fact_rules(rule).values()}
     rendered: list[dict[str, Any]] = []
     for index, version in enumerate(versions):
         facts_in = version.get("facts")
@@ -473,6 +499,7 @@ def render_family(
                     "value": value,
                     "visibility": visibility,
                     "answer_variants": [value],
+                    "rule_fact_key": fact.get("rule_fact_key"),
                 }
             )
         if sum(fact["visibility"] == "initial" for fact in facts_out) > MAX_INITIAL_FACTS:
@@ -491,7 +518,7 @@ def render_family(
         minimum = _slots_to_ids(version["minimum_evidence_slots"], facts_out)
         delta_slots = [fact["slot"] for fact in versions[index]["facts"] if str(fact.get("rule_fact_key", "")).startswith(f"{'a' if index == 0 else 'b'}_")]
         scenario = {
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": DECISION_SCHEMA_VERSION,
             "diagnosis_taxonomy_version": DIAGNOSIS_TAXONOMY_VERSION,
             "scenario_id": scenario_ids[index],
             "case_family_id": family_id,
@@ -533,6 +560,17 @@ def render_family(
                 "required_medication_safety_slots": list(version["required_medication_safety_slots"]),
                 "required_return_precautions": list(version["required_return_precautions"]),
                 "required_risk_notice": AI_RISK_NOTICE,
+            },
+            "decision": {
+                "table": table_payload,
+                "observed_facts": {
+                    fact["fact_id"]: {
+                        "slot": fact["slot"],
+                        "value": canonical_by_key[fact["rule_fact_key"]],
+                    }
+                    for fact in facts_out
+                    if fact["slot"] != "chief_complaint" and fact.get("rule_fact_key") in canonical_by_key
+                },
             },
             "strata": {
                 "topic": version["strata"]["topic"],
@@ -679,6 +717,9 @@ def _persist_run(
 ) -> None:
     for split, values in rows.items():
         write_jsonl(output_dir / f"{split}.jsonl", values)
+    # Formal test data is populated only by promote_reviewed_test.py.
+    if not (output_dir / "test.jsonl").exists():
+        write_jsonl(output_dir / "test.jsonl", [])
     write_jsonl(output_dir / "quarantine.jsonl", quarantine)
     if save_cards:
         write_jsonl(output_dir / "seed_cards.jsonl", cards)
@@ -747,20 +788,27 @@ def build(args: argparse.Namespace, client_factory: Callable[..., DeepSeekClient
     output_dir.mkdir(parents=True, exist_ok=True)
     existing_artifacts = [
         output_dir / name
-        for name in ("train.jsonl", "dev.jsonl", "test.jsonl", "progress.json", "run_manifest.json")
+        for name in (
+            "train.jsonl", "dev.jsonl", "test_candidates.jsonl", "test.jsonl",
+            "progress.json", "run_manifest.json",
+        )
         if (output_dir / name).exists()
     ]
     if existing_artifacts and not args.resume and not getattr(args, "overwrite", False):
         raise ValueError("output directory already contains a generation run; use --resume or --overwrite")
+    if getattr(args, "overwrite", False) and not args.resume:
+        write_jsonl(output_dir / "test.jsonl", [])
     progress_path = output_dir / "progress.json"
     progress = json.loads(progress_path.read_text(encoding="utf-8")) if args.resume and progress_path.exists() else {}
     if args.resume and progress and progress.get("ruleset_version") not in {None, RULESET_VERSION}:
         raise ValueError("cannot resume an output directory created with a different ruleset version")
+    if args.resume and progress and progress.get("prompt_version") not in {None, PROMPT_VERSION}:
+        raise ValueError("cannot resume an output directory created with a different prompt version")
     done = set(progress.get("completed_hashes", []))
     failed_attempts: Counter[str] = Counter(progress.get("failed_attempts", {}))
     rows = {
         split: read_jsonl(output_dir / f"{split}.jsonl") if args.resume else []
-        for split in ("train", "dev", "test")
+        for split in ("train", "dev", "test_candidates")
     }
     quarantine = read_jsonl(output_dir / "quarantine.jsonl") if args.resume else []
     cards = read_jsonl(output_dir / "seed_cards.jsonl") if args.resume and args.save_seed_cards else []
@@ -803,7 +851,8 @@ def build(args: argparse.Namespace, client_factory: Callable[..., DeepSeekClient
             split = split_for_family(family_id)
             stage = "schema_and_family_validation"
             scenarios = render_family(blueprint, family_key, split, sid, manifest)
-            rows[split].extend(scenarios)
+            output_split = "test_candidates" if split == "test" else split
+            rows[output_split].extend(scenarios)
             if args.save_seed_cards:
                 cards.append(
                     {
@@ -846,7 +895,7 @@ def build(args: argparse.Namespace, client_factory: Callable[..., DeepSeekClient
         "prompt_version": PROMPT_VERSION,
         "ruleset_version": RULESET_VERSION,
         "architecture": "deepseek_lexicalization_plus_deterministic_rules",
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": DECISION_SCHEMA_VERSION,
         "diagnosis_taxonomy_version": DIAGNOSIS_TAXONOMY_VERSION,
         "review_status": REVIEW_STATUS,
         "dataset": manifest,
@@ -862,7 +911,12 @@ def build(args: argparse.Namespace, client_factory: Callable[..., DeepSeekClient
         "api_requests": getattr(client, "request_count", None),
         "stop_reason": stop_reason,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "counts_by_split": {key: len(value) for key, value in rows.items()},
+        "counts_by_split": {
+            "train": len(rows["train"]),
+            "dev": len(rows["dev"]),
+            "test_candidates": len(rows["test_candidates"]),
+            "test": len(read_jsonl(output_dir / "test.jsonl")),
+        },
         "counts_by_template": dict(planning_counts),
         "contains_source_question_answer": False,
         "clinical_review_completed": False,
@@ -876,7 +930,7 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--seed-input", type=Path, required=True)
     result.add_argument("--source-manifest", type=Path, required=True)
-    result.add_argument("--output-dir", type=Path, default=ROOT / "outputs/triage_agent/generated_silver")
+    result.add_argument("--output-dir", type=Path, default=ROOT / "outputs/triage_agent/v3_silver")
     result.add_argument("--question-field", default="question")
     result.add_argument("--answer-field", default="answer")
     result.add_argument("--record-id-field", default="id", help="Used only to derive a hash; raw identifiers are never persisted.")

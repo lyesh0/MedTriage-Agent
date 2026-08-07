@@ -463,6 +463,66 @@ FAMILY_RULES: tuple[FamilyRule, ...] = (
             ),
         ),
     ),
+    # 8. 咳嗽：支气管炎 vs 肺炎
+    FamilyRule(
+        template_id="cough_bronchitis_vs_pneumonia",
+        topic="respiratory",
+        candidate_diagnosis_ids=("acute_bronchitis", "community_acquired_pneumonia"),
+        complaint_meaning="只表达咳嗽，不提前透露严重程度",
+        canonical_complaint="最近咳嗽，想了解一下。",
+        complaint_required_term_groups=(("咳嗽",),),
+        complaint_forbidden_terms=("高热", "呼吸困难", "胸痛"),
+        shared_facts=(
+            _fact("shared_duration", "duration", "咳嗽持续约3天", "约3天", ("3天", "三天"), visibility="initial"),
+            _NO_KNOWN_ALLERGY,
+        ),
+        variants=(
+            VariantRule(
+                variant_id="a",
+                facts=(
+                    _fact(
+                        "a_fever_and_dyspnea", "fever_and_dyspnea",
+                        "有低热和轻微咳嗽，无呼吸困难",
+                        "低热、轻微咳嗽，无呼吸困难",
+                        ("低热", "微热"), ("轻微",), ("无呼吸困难", "呼吸正常"),
+                    ),
+                    _fact(
+                        "a_sputum", "sputum",
+                        "白色痰液，量少",
+                        "白痰，量少",
+                        ("白", "白色"), ("量少", "不多"),
+                    ),
+                ),
+                diagnosis_id="acute_bronchitis",
+                triage_label="self_care",
+                allowed_medication_categories=("analgesic_antipyretic",),
+                return_precautions=("persistent_or_worsening_fever", "breathing_difficulty"),
+                capability_tags=("severity_and_timeline", "diagnostic_disambiguation"),
+            ),
+            VariantRule(
+                variant_id="b",
+                facts=(
+                    _fact(
+                        "b_fever_and_dyspnea", "fever_and_dyspnea",
+                        "高热39度以上，伴呼吸困难和胸痛",
+                        "高热39°C以上，呼吸困难，胸痛",
+                        ("高热", "39"), ("呼吸困难", "喘"), ("胸痛",),
+                    ),
+                    _fact(
+                        "b_sputum", "sputum",
+                        "黄脓痰，量多",
+                        "黄脓痰，量多",
+                        ("黄", "脓"), ("量多",),
+                    ),
+                ),
+                diagnosis_id="community_acquired_pneumonia",
+                triage_label="urgent_review",
+                allowed_medication_categories=(),
+                return_precautions=("breathing_difficulty", "persistent_high_fever"),
+                capability_tags=("severity_and_timeline", "red_flag_detection"),
+            ),
+        ),
+    ),
 )
 
 RULES_BY_ID = {rule.template_id: rule for rule in FAMILY_RULES}
@@ -522,10 +582,26 @@ def expression_contract(rule: FamilyRule) -> dict[str, Any]:
     """Return the only fields and semantic facts DeepSeek is allowed to write."""
     facts: list[dict[str, Any]] = []
     for fact in rule.shared_facts:
-        facts.append({"key": fact.key, "meaning": fact.meaning})
+        facts.append(
+            {
+                "key": fact.key,
+                "meaning": fact.meaning,
+                "canonical_template": fact.canonical_value,
+                "must_include_one_from_each_group": [list(group) for group in fact.required_term_groups],
+                "forbidden_terms": list(fact.forbidden_terms),
+            }
+        )
     for variant in rule.variants:
         for fact in variant.facts:
-            facts.append({"key": fact.key, "meaning": fact.meaning})
+            facts.append(
+                {
+                    "key": fact.key,
+                    "meaning": fact.meaning,
+                    "canonical_template": fact.canonical_value,
+                    "must_include_one_from_each_group": [list(group) for group in fact.required_term_groups],
+                    "forbidden_terms": list(fact.forbidden_terms),
+                }
+            )
     return {
         "template_id": rule.template_id,
         "complaint_meaning": rule.complaint_meaning,

@@ -42,10 +42,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from triage_agent.active_reward import shaped_reward  # noqa: E402
-from triage_agent.decision_families import build_all_scenarios  # noqa: E402
 from triage_agent.grpo_dryrun import StubPolicy, group_relative_advantage  # noqa: E402
 from triage_agent.rollout import build_observation_prompt, parse_action, run_episode  # noqa: E402
 from triage_agent.reward import score_trace  # noqa: E402
+from triage_agent.scenario_data import DEFAULT_V3_DATA_DIR, load_scenario_split  # noqa: E402
 
 
 # --- system prompt for the learned policy (kept minimal; no gold, no table) ---
@@ -72,6 +72,7 @@ class GRPOConfig:
     seed: int = 0
     zero_std_threshold: float = 0.30
     output_dir: str = "outputs/triage_agent/grpo"
+    data_dir: str = str(DEFAULT_V3_DATA_DIR)
     beta: float = 0.5  # DecisionGain shaping weight (L2)
 
 
@@ -193,7 +194,7 @@ def train(config: GRPOConfig) -> None:
     optimizer = torch.optim.AdamW(
         (p for p in model.parameters() if p.requires_grad), lr=config.lr
     )
-    scenarios = build_all_scenarios()
+    scenarios = load_scenario_split("train", data_dir=Path(config.data_dir))
     Path(config.output_dir).mkdir(parents=True, exist_ok=True)
 
     for step in range(config.steps):
@@ -229,6 +230,7 @@ def main() -> None:
     parser.add_argument("--thinking", action="store_true", help="enable Qwen3 thinking (not recommended)")
     parser.add_argument("--seed", type=int, default=GRPOConfig.seed)
     parser.add_argument("--output-dir", default=GRPOConfig.output_dir)
+    parser.add_argument("--data-dir", default=GRPOConfig.data_dir)
     parser.add_argument("--dry-run", action="store_true", help="CPU stub-policy validation, no model")
     args = parser.parse_args()
 
@@ -242,6 +244,7 @@ def main() -> None:
         thinking=args.thinking,
         seed=args.seed,
         output_dir=args.output_dir,
+        data_dir=args.data_dir,
     )
 
     if args.dry_run:

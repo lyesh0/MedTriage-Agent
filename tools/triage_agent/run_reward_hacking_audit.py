@@ -32,9 +32,9 @@ if str(ROOT) not in sys.path:
 from triage_agent.active_eval import aggregate, episode_metrics  # noqa: E402
 from triage_agent.active_reward import shaped_reward  # noqa: E402
 from triage_agent.constants import TRIAGE_VALUES  # noqa: E402
-from triage_agent.decision_families import build_all_scenarios  # noqa: E402
 from triage_agent.policies import POLICIES  # noqa: E402
 from triage_agent.reward import score_trace  # noqa: E402
+from triage_agent.scenario_data import DEFAULT_V3_DATA_DIR, load_scenario_split  # noqa: E402
 
 
 def _bucket(scenario: dict[str, Any]) -> str:
@@ -122,9 +122,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--tolerance", type=float, default=0.15)
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_V3_DATA_DIR)
     args = parser.parse_args()
 
-    scenarios = build_all_scenarios()
+    scenarios = load_scenario_split("dev", data_dir=args.data_dir, allow_builtin_fallback=True)
     report = audit(scenarios, tolerance=args.tolerance)
 
     print(f"scenarios: {report['n_scenarios']}")

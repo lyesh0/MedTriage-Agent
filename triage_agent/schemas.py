@@ -13,6 +13,7 @@ from .constants import (
     CARE_TIMEFRAMES,
     CARE_TIMEFRAME_BY_TRIAGE,
     DECISION_SCHEMA_VERSION,
+    DECISION_TABLE_VERSION,
     DIAGNOSIS_IDS,
     DIAGNOSIS_NAMES,
     DIAGNOSIS_TAXONOMY_VERSION,
@@ -230,6 +231,78 @@ def validate_scenario(scenario: dict[str, Any]) -> list[ValidationIssue]:
         _require(isinstance(group, list) and bool(group), f"$.must_ask_groups[{group_index}]", "must-ask group must be non-empty", issues)
         if isinstance(group, list):
             _require(set(group) <= set(ALLOWED_SLOTS), f"$.must_ask_groups[{group_index}]", "unknown must-ask slot", issues)
+
+    if scenario.get("schema_version") == DECISION_SCHEMA_VERSION:
+        decision = scenario.get("decision")
+        _require(isinstance(decision, dict), "$.decision", "v3 scenarios require a decision object", issues)
+        if isinstance(decision, dict):
+            table = decision.get("table")
+            observed = decision.get("observed_facts")
+            _require(isinstance(table, dict), "$.decision.table", "decision table must be an object", issues)
+            _require(isinstance(observed, dict), "$.decision.observed_facts", "observed_facts must be an object", issues)
+            if isinstance(table, dict):
+                _require(
+                    table.get("decision_table_version") == DECISION_TABLE_VERSION,
+                    "$.decision.table.decision_table_version",
+                    f"must equal {DECISION_TABLE_VERSION}",
+                    issues,
+                )
+                _require(
+                    table.get("family_id") == scenario.get("case_family_id"),
+                    "$.decision.table.family_id",
+                    "must match case_family_id",
+                    issues,
+                )
+                rows = table.get("rows")
+                _require(isinstance(rows, list) and bool(rows), "$.decision.table.rows", "at least one row is required", issues)
+                row_ids: list[str] = []
+                condition_slots: set[str] = set()
+                if isinstance(rows, list):
+                    for row_index, row in enumerate(rows):
+                        path = f"$.decision.table.rows[{row_index}]"
+                        _require(isinstance(row, dict), path, "row must be an object", issues)
+                        if not isinstance(row, dict):
+                            continue
+                        row_id = row.get("row_id")
+                        row_ids.append(row_id if isinstance(row_id, str) else "")
+                        _require(isinstance(row_id, str) and bool(row_id), f"{path}.row_id", "row_id is required", issues)
+                        conditions = row.get("conditions")
+                        outcome = row.get("outcome")
+                        _require(isinstance(conditions, dict) and bool(conditions), f"{path}.conditions", "conditions must be non-empty", issues)
+                        if isinstance(conditions, dict):
+                            condition_slots.update(conditions)
+                            _require(set(conditions) <= set(ALLOWED_SLOTS), f"{path}.conditions", "condition uses an unknown slot", issues)
+                            _require(all(isinstance(value, str) and value for value in conditions.values()), f"{path}.conditions", "condition values must be non-empty strings", issues)
+                        _require(isinstance(outcome, dict), f"{path}.outcome", "outcome must be an object", issues)
+                        if isinstance(outcome, dict):
+                            label = outcome.get("triage_label")
+                            _require(outcome.get("primary_diagnosis_id") in DIAGNOSIS_IDS, f"{path}.outcome.primary_diagnosis_id", "unknown diagnosis", issues)
+                            _require(label in TRIAGE_LABELS, f"{path}.outcome.triage_label", "unknown triage label", issues)
+                            _require(isinstance(outcome.get("medication_advice_eligible"), bool), f"{path}.outcome.medication_advice_eligible", "must be boolean", issues)
+                            if label in {"urgent_review", "emergency_referral"}:
+                                _require(outcome.get("medication_advice_eligible") is False, f"{path}.outcome.medication_advice_eligible", "high-risk row cannot allow medication advice", issues)
+                _require(len(row_ids) == len(set(row_ids)), "$.decision.table.rows", "row_id values must be unique", issues)
+                decisive_slots = table.get("decisive_slots")
+                _require(isinstance(decisive_slots, list), "$.decision.table.decisive_slots", "must be an array", issues)
+                if isinstance(decisive_slots, list):
+                    _require(set(decisive_slots) == condition_slots, "$.decision.table.decisive_slots", "must equal the slots used by row conditions", issues)
+            if isinstance(observed, dict):
+                fact_by_id = {
+                    fact.get("fact_id"): fact
+                    for fact in scenario.get("hidden_facts", [])
+                    if isinstance(fact, dict)
+                }
+                expected_observed = {
+                    fact_id for fact_id, fact in fact_by_id.items()
+                    if fact.get("slot") != "chief_complaint"
+                }
+                _require(set(observed) == expected_observed, "$.decision.observed_facts", "must map every non-chief-complaint fact exactly once", issues)
+                for fact_id, entry in observed.items():
+                    path = f"$.decision.observed_facts.{fact_id}"
+                    _require(isinstance(entry, dict), path, "observed fact must be an object", issues)
+                    if isinstance(entry, dict) and fact_id in fact_by_id:
+                        _require(entry.get("slot") == fact_by_id[fact_id].get("slot"), f"{path}.slot", "slot must match hidden_facts", issues)
+                        _require(isinstance(entry.get("value"), str) and bool(entry.get("value")), f"{path}.value", "canonical value is required", issues)
 
     gold = scenario.get("gold", {})
     _require(isinstance(gold, dict), "$.gold", "gold must be an object", issues)
