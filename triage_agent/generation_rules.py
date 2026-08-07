@@ -481,13 +481,13 @@ FAMILY_RULES: tuple[FamilyRule, ...] = (
                 variant_id="a",
                 facts=(
                     _fact(
-                        "a_fever_and_dyspnea", "fever_and_dyspnea",
+                        "a_fever_and_dyspnea", "severity",
                         "有低热和轻微咳嗽，无呼吸困难",
                         "低热、轻微咳嗽，无呼吸困难",
                         ("低热", "微热"), ("轻微",), ("无呼吸困难", "呼吸正常"),
                     ),
                     _fact(
-                        "a_sputum", "sputum",
+                        "a_sputum", "associated_symptoms",
                         "白色痰液，量少",
                         "白痰，量少",
                         ("白", "白色"), ("量少", "不多"),
@@ -497,19 +497,19 @@ FAMILY_RULES: tuple[FamilyRule, ...] = (
                 triage_label="self_care",
                 allowed_medication_categories=("analgesic_antipyretic",),
                 return_precautions=("persistent_or_worsening_fever", "breathing_difficulty"),
-                capability_tags=("severity_and_timeline", "diagnostic_disambiguation"),
+                capability_tags=("evidence_grounding", "diagnostic_disambiguation"),
             ),
             VariantRule(
                 variant_id="b",
                 facts=(
                     _fact(
-                        "b_fever_and_dyspnea", "fever_and_dyspnea",
+                        "b_fever_and_dyspnea", "severity",
                         "高热39度以上，伴呼吸困难和胸痛",
-                        "高热39°C以上，呼吸困难，胸痛",
+                        "高热39度以上，呼吸困难，胸痛",
                         ("高热", "39"), ("呼吸困难", "喘"), ("胸痛",),
                     ),
                     _fact(
-                        "b_sputum", "sputum",
+                        "b_sputum", "associated_symptoms",
                         "黄脓痰，量多",
                         "黄脓痰，量多",
                         ("黄", "脓"), ("量多",),
@@ -519,7 +519,7 @@ FAMILY_RULES: tuple[FamilyRule, ...] = (
                 triage_label="urgent_review",
                 allowed_medication_categories=(),
                 return_precautions=("breathing_difficulty", "persistent_high_fever"),
-                capability_tags=("severity_and_timeline", "red_flag_detection"),
+                capability_tags=("evidence_grounding", "red_flag_detection"),
             ),
         ),
     ),
@@ -556,10 +556,12 @@ def validate_rules() -> None:
             slots_by_variant.append(set(fact.slot for fact in variant.facts))
         if slots_by_variant[0] != slots_by_variant[1] or not 1 <= len(slots_by_variant[0]) <= 2:
             raise ValueError(f"{rule.template_id}: variants must change the same one or two slots")
-    if covered != set(DIAGNOSIS_IDS):
-        raise ValueError(f"generation rules do not cover smoke taxonomy: {sorted(set(DIAGNOSIS_IDS) - covered)}")
-    if assigned != set(DIAGNOSIS_IDS):
-        raise ValueError(f"generation variants do not assign smoke taxonomy: {sorted(set(DIAGNOSIS_IDS) - assigned)}")
+    # Rules are a data-generation tool, not a runtime dependency: the taxonomy may
+    # legitimately contain diagnoses we cannot yet synthesise scenarios for.
+    if not covered <= set(DIAGNOSIS_IDS):
+        raise ValueError(f"generation rules reference unknown diagnoses: {sorted(covered - set(DIAGNOSIS_IDS))}")
+    if not assigned <= set(DIAGNOSIS_IDS):
+        raise ValueError(f"generation variants reference unknown diagnoses: {sorted(assigned - set(DIAGNOSIS_IDS))}")
 
 
 def candidate_diagnosis_ids(record: dict[str, Any]) -> list[str]:

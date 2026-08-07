@@ -1,5 +1,8 @@
 # Consultation-Agent v2 数据与评测 Schema
 
+> **历史文档。** 本文描述 v2 schema，当前已切换到 v3。V3 schema 见
+> [三层数据架构](docs/v3_three_layer_architecture.md)。
+
 > Schema version：`consultation-agent-v2.0`<br>
 > Trace version：`consultation-trace-v2`<br>
 > 用途：离线研究，不提供真实医疗服务

@@ -45,7 +45,7 @@ def mock_policy_decision(obs: dict) -> dict:
             "diagnosis_id": "viral_upper_respiratory_infection",
             "diagnosis_name": "病毒性上呼吸道感染",
             "diagnosis_confidence": "medium",
-            "evidence_ids": ["f0"],
+            "evidence_ids": ["duration", "associated_symptoms"],
             "care_action": "self_care_observation",
             "care_timeframe": "monitor_at_home",
             "medication_categories": ["analgesic_antipyretic"],
@@ -53,7 +53,8 @@ def mock_policy_decision(obs: dict) -> dict:
             "return_precautions": ["persistent_or_worsening_fever", "breathing_difficulty"],
             "missing_slots": [],
             "risk_notice": "本建议由AI生成，仅供参考，不能替代医生的专业判断。",
-            "patient_message": ""  # 稍后生成
+            "patient_message": "目前最可能考虑为病毒性上呼吸道感染，建议居家观察，"
+            "多喝温水并保证休息。如出现持续发热或呼吸困难，请及时就医。",
         }
     }
 

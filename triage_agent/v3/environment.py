@@ -110,6 +110,11 @@ class ConsultationEnvV3:
         return max(0, self.max_asks - self.ask_count)
 
     @property
+    def remaining_queryable_slots(self) -> set[str]:
+        """Queryable slots that have not been asked yet."""
+        return self._queryable_slots - set(self.asked_slots)
+
+    @property
     def known_slots(self) -> set[str]:
         """All slots that are currently known (observed + asked)."""
         return self.observed_slots | set(self.asked_slots)
@@ -165,15 +170,16 @@ class ConsultationEnvV3:
 
         # Select answer variant
         answer = self._select_answer_variant(fact)
-        canonical_value = fact.get("canonical_value")
 
+        # canonical_value stays out of the result: it is the graders' key, and
+        # anything returned here reaches the policy's prompt.
         result = {
             "status": "revealed",
             "slot": slot,
             "answer": answer,
-            "canonical_value": canonical_value,  # For rule evaluation
             "ask_count": self.ask_count,
             "remaining_asks": self.remaining_asks,
+            "queryable_slots": sorted(self.remaining_queryable_slots),
         }
 
         self.trace_events.append({
@@ -199,8 +205,8 @@ class ConsultationEnvV3:
 
         # Validate submission structure
         try:
-            from ..schemas import validate_submission
-            validate_submission(submission)
+            from .contract import validate_submission
+            validate_submission(submission, known_slots=self.known_slots)
         except Exception as exc:
             self.failed = True
             return self._error("malformed_submission", str(exc))
@@ -295,6 +301,7 @@ class ConsultationEnvV3:
             "message": message,
             "ask_count": self.ask_count,
             "remaining_asks": self.remaining_asks,
+            "queryable_slots": sorted(self.remaining_queryable_slots),
         }
 
         self.trace_events.append({

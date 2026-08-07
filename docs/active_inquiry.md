@@ -1,8 +1,15 @@
-# 主动问诊与 DecisionGain：v3 track 说明
+# 主动问诊与 DecisionGain
 
-> 本文件描述在现有 v2 基准之上**叠加**的 v3 主动问诊 track。v2 的 20 条 smoke 数据、
-> schema 和全部测试保持有效；v3 是新轨道，不作废旧结果。
-> 所有 v3 病例的 `review.status` 固定为 `silver_generated_pending_clinical_review`，
+> **状态：部分历史文档。** 本文记录 DecisionGain 的概念与定义，这部分仍然有效。
+> 但文中「模块地图」「GRPO 接入」「dry-run」「训练前 gate」几节描述的是已删除的
+> V1 实现（`policies.py`、`active_reward.py`、`active_eval.py`、
+> `run_reward_hacking_audit.py` 等），**不再可执行**。
+>
+> 当前的训练闭环、reward 设计与 GRPO 实现见 [V3 设计文档](v3_design.md)。
+> 当前 reward **不使用** DecisionGain shaping —— 追问只计成本，价值通过终局决策
+> 质量体现，原因见设计文档第 5 节。
+>
+> 所有病例的 `review.status` 为 `silver_generated_pending_clinical_review`，
 > 临床审核前不得称为 gold，也不得宣称真实临床可用。
 
 ## 1. 这一层解决什么
@@ -15,7 +22,12 @@ v2 能验证“某个隐藏事实改变 outcome”，但无法回答：
 v3 用**决策表（decision table）**回答这两个问题，从而把项目从“带工具的分类器”推进为
 “主动信息获取 + 动态停止”的 Agent。
 
-## 2. 模块地图（全部 stdlib，无需 GPU / LLM / 联网）
+## 2. 模块地图（已失效）
+
+> 下表中 `policies.py`、`active_reward.py`、`active_eval.py` 和
+> `run_reward_hacking_audit.py` 已随 V1 删除。`decision_tables.py`、
+> `decision_gain.py`、`decision_families.py` 保留，但仅用于数据生成与分析，
+> 不参与训练。
 
 | 文件 | 职责 |
 |---|---|
@@ -65,6 +77,8 @@ DecisionGain = max(0, H(Y | s_t) - H(Y | s_{t+1}))
 
 ## 5. L2 DecisionGain-shaped GRPO reward
 
+> **已失效。** 当前 reward 见 [V3 设计文档](v3_design.md) 第 5 节。
+
 `active_reward.shaped_reward` 就是 GRPO 训练器每条 rollout 调用的 reward 函数：
 
 ```text
@@ -112,6 +126,8 @@ A_k = (R_k - mean(R_1..R_K)) / (std(R_1..R_K) + eps)
 
 ## 6. 训练前 gate（必须通过才能开 RL）
 
+> **已失效。** `run_reward_hacking_audit.py` 已删除。
+
 ```bash
 python tools/triage_agent/run_reward_hacking_audit.py \
   --output outputs/triage_agent/metrics/reward_hacking_audit.json
@@ -139,6 +155,8 @@ gate: PASSED
 而不是“把所有事实都问出来”——正是避免“昂贵分类器”的信号。
 
 ## 7. GRPO dry-run（训练管线空跑，不占 GPU）
+
+> **已失效。** 见 [V3 设计文档](v3_design.md) 第 6 节。
 
 `run_reward_hacking_audit.py` 验证的是 **reward 设计**；`grpo_dryrun.py` 验证的是
 **训练代码本身**。两者是两道独立的闸。
@@ -184,6 +202,8 @@ advs, zero_std = group_relative_advantage(rewards)   # A_k 只作用于 action t
 > 可复现（Python 内置 `hash()` 带随机盐，不能用）。
 
 ## 8. 真机 GRPO 训练（需 GPU + torch/TRL）
+
+> **已失效。** 见 [V3 设计文档](v3_design.md) 第 6 节。
 
 `tools/triage_agent/train_grpo.py` 是完整的多轮 GRPO 训练器：
 

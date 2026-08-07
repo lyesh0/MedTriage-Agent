@@ -1,5 +1,9 @@
 # 风险分层医疗咨询 Agent 实验协议
 
+> **历史文档。** 本协议描述的实验设计和研究问题仍然有效，但文中引用的
+> `run_smoke_eval.py` 和 `run_reward_hacking_audit.py` 已随 V1 删除。
+> 当前训练与评测流程见 [V3 设计文档](docs/v3_design.md)。
+
 > 协议版本：2.0<br>
 > Schema：`consultation-agent-v2.0`<br>
 > Trace：`consultation-trace-v2`

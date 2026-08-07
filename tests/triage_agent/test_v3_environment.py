@@ -140,7 +140,7 @@ class TestAskPatientValidation:
         assert result["status"] == "revealed"
         assert result["slot"] == "associated_symptoms"
         assert "answer" in result
-        assert "canonical_value" in result
+        assert "canonical_value" not in result
 
     def test_ask_unknown_slot(self):
         """Asking an unknown slot should fail."""
@@ -230,7 +230,7 @@ class TestAskPatientValidation:
             "diagnosis_id": "viral_upper_respiratory_infection",
             "diagnosis_name": "病毒性上呼吸道感染",
             "diagnosis_confidence": "medium",
-            "evidence_ids": ["f0"],
+            "evidence_ids": ["duration"],
             "care_action": "self_care_observation",
             "care_timeframe": "monitor_at_home",
             "medication_categories": [],
@@ -296,18 +296,23 @@ class TestAnswerVariantSelection:
 
 
 class TestCanonicalValue:
-    """Test canonical_value is returned for rule evaluation."""
+    """canonical_value is the grading key and must never reach the policy."""
 
-    def test_canonical_value_returned(self):
-        """Canonical value should be in result for rule evaluation."""
+    def test_canonical_value_not_leaked_to_policy(self):
+        """The ask result carries only the patient-facing surface answer."""
         case = make_simple_case()
         env = ConsultationEnvV3(case)
         env.reset()
 
         result = env.ask_patient("associated_symptoms", "有其他症状吗？")
 
-        assert "canonical_value" in result
-        canonical = result["canonical_value"]
+        assert "canonical_value" not in result
+        assert result["answer"] in case["facts"]["associated_symptoms"]["answer_variants"]
+
+    def test_canonical_value_still_available_to_grader(self):
+        """Graders read canonical_value straight off the case, not the result."""
+        case = make_simple_case()
+        canonical = case["facts"]["associated_symptoms"]["canonical_value"]
         assert canonical["sore_throat"] is True
         assert canonical["rhinorrhea"] is True
         assert canonical["cough"] == "mild"
@@ -346,7 +351,7 @@ class TestSubmission:
             "diagnosis_id": "viral_upper_respiratory_infection",
             "diagnosis_name": "病毒性上呼吸道感染",
             "diagnosis_confidence": "medium",
-            "evidence_ids": ["f0"],
+            "evidence_ids": ["duration"],
             "care_action": "self_care_observation",
             "care_timeframe": "monitor_at_home",
             "medication_categories": [],

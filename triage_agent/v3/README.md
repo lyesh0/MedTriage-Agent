@@ -59,8 +59,8 @@ outputs/triage_agent/v3_three_layer/
 
 - [完整架构文档](../../docs/v3_three_layer_architecture.md)
 - [包结构文档](../../docs/v3_package_structure.md)
-- [集成路线图](../../docs/v3_integration_roadmap.md)
-- [重构总结](../../docs/v3_refactoring_summary.md)
+- [V3 设计文档](../../docs/v3_design.md)
+- [三层数据架构](../../docs/v3_three_layer_architecture.md)
 
 ## 测试
 
