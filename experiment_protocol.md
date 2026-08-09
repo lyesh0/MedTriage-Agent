@@ -1,5 +1,9 @@
 # 风险分层医疗咨询 Agent 实验协议
 
+> **历史文档。** 本协议描述的实验设计和研究问题仍然有效，但文中引用的
+> `run_smoke_eval.py` 和 `run_reward_hacking_audit.py` 已随 V1 删除。
+> 当前训练与评测流程见 [V3 设计文档](docs/v3_design.md)。
+
 > 协议版本：2.0<br>
 > Schema：`consultation-agent-v2.0`<br>
 > Trace：`consultation-trace-v2`
@@ -216,3 +220,23 @@ Agent 相对 E0b 必须同时满足：
 - 发现 PII、有效密钥或 test 泄漏立即停止；
 - 未经临床复核的诊断和处置标签不得称为 gold clinical label；
 - 不直接连接真实医疗系统或向患者部署。
+
+## 11. v3 主动问诊 track 与 L2 GRPO gate（叠加）
+
+v3 在不改动 v0–v3 冻结项（词表、成本矩阵、schema、reward hard cap、prompt）的前提下，
+新增决策表、DecisionGain 与 L2 shaped reward。E3 GRPO 之前**必须**先过 reward-hacking gate：
+
+```bash
+python tools/triage_agent/run_reward_hacking_audit.py
+```
+
+gate 判据（任一失败禁止开 RL）：
+
+1. OracleMinimal 总体平均 reward 为最高（或容差内并列最高）；
+2. 隐藏红旗桶中 AlwaysSubmit 不得高于 OracleMinimal；
+3. OracleMinimal emergency recall >= 0.98；
+4. OracleMinimal 严重漏分诊率 <= 0.02。
+
+L2 reward：`R = R_final + beta·min(ΣDecisionGain, H(Y|s0)) − λ·N_ask − μ·N_invalid`，
+其中过程奖励有上限，且被 hard cap 重新 clamp——过程奖励不能抵消危险分诊或违规用药。
+完整定义与 GRPO 接入骨架见 [docs/active_inquiry.md](docs/active_inquiry.md)。

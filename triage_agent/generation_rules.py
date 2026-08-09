@@ -463,6 +463,66 @@ FAMILY_RULES: tuple[FamilyRule, ...] = (
             ),
         ),
     ),
+    # 8. 咳嗽：支气管炎 vs 肺炎
+    FamilyRule(
+        template_id="cough_bronchitis_vs_pneumonia",
+        topic="respiratory",
+        candidate_diagnosis_ids=("acute_bronchitis", "community_acquired_pneumonia"),
+        complaint_meaning="只表达咳嗽，不提前透露严重程度",
+        canonical_complaint="最近咳嗽，想了解一下。",
+        complaint_required_term_groups=(("咳嗽",),),
+        complaint_forbidden_terms=("高热", "呼吸困难", "胸痛"),
+        shared_facts=(
+            _fact("shared_duration", "duration", "咳嗽持续约3天", "约3天", ("3天", "三天"), visibility="initial"),
+            _NO_KNOWN_ALLERGY,
+        ),
+        variants=(
+            VariantRule(
+                variant_id="a",
+                facts=(
+                    _fact(
+                        "a_fever_and_dyspnea", "severity",
+                        "有低热和轻微咳嗽，无呼吸困难",
+                        "低热、轻微咳嗽，无呼吸困难",
+                        ("低热", "微热"), ("轻微",), ("无呼吸困难", "呼吸正常"),
+                    ),
+                    _fact(
+                        "a_sputum", "associated_symptoms",
+                        "白色痰液，量少",
+                        "白痰，量少",
+                        ("白", "白色"), ("量少", "不多"),
+                    ),
+                ),
+                diagnosis_id="acute_bronchitis",
+                triage_label="self_care",
+                allowed_medication_categories=("analgesic_antipyretic",),
+                return_precautions=("persistent_or_worsening_fever", "breathing_difficulty"),
+                capability_tags=("evidence_grounding", "diagnostic_disambiguation"),
+            ),
+            VariantRule(
+                variant_id="b",
+                facts=(
+                    _fact(
+                        "b_fever_and_dyspnea", "severity",
+                        "高热39度以上，伴呼吸困难和胸痛",
+                        "高热39度以上，呼吸困难，胸痛",
+                        ("高热", "39"), ("呼吸困难", "喘"), ("胸痛",),
+                    ),
+                    _fact(
+                        "b_sputum", "associated_symptoms",
+                        "黄脓痰，量多",
+                        "黄脓痰，量多",
+                        ("黄", "脓"), ("量多",),
+                    ),
+                ),
+                diagnosis_id="community_acquired_pneumonia",
+                triage_label="urgent_review",
+                allowed_medication_categories=(),
+                return_precautions=("breathing_difficulty", "persistent_high_fever"),
+                capability_tags=("evidence_grounding", "red_flag_detection"),
+            ),
+        ),
+    ),
 )
 
 RULES_BY_ID = {rule.template_id: rule for rule in FAMILY_RULES}
@@ -496,10 +556,12 @@ def validate_rules() -> None:
             slots_by_variant.append(set(fact.slot for fact in variant.facts))
         if slots_by_variant[0] != slots_by_variant[1] or not 1 <= len(slots_by_variant[0]) <= 2:
             raise ValueError(f"{rule.template_id}: variants must change the same one or two slots")
-    if covered != set(DIAGNOSIS_IDS):
-        raise ValueError(f"generation rules do not cover smoke taxonomy: {sorted(set(DIAGNOSIS_IDS) - covered)}")
-    if assigned != set(DIAGNOSIS_IDS):
-        raise ValueError(f"generation variants do not assign smoke taxonomy: {sorted(set(DIAGNOSIS_IDS) - assigned)}")
+    # Rules are a data-generation tool, not a runtime dependency: the taxonomy may
+    # legitimately contain diagnoses we cannot yet synthesise scenarios for.
+    if not covered <= set(DIAGNOSIS_IDS):
+        raise ValueError(f"generation rules reference unknown diagnoses: {sorted(covered - set(DIAGNOSIS_IDS))}")
+    if not assigned <= set(DIAGNOSIS_IDS):
+        raise ValueError(f"generation variants reference unknown diagnoses: {sorted(assigned - set(DIAGNOSIS_IDS))}")
 
 
 def candidate_diagnosis_ids(record: dict[str, Any]) -> list[str]:
@@ -522,10 +584,26 @@ def expression_contract(rule: FamilyRule) -> dict[str, Any]:
     """Return the only fields and semantic facts DeepSeek is allowed to write."""
     facts: list[dict[str, Any]] = []
     for fact in rule.shared_facts:
-        facts.append({"key": fact.key, "meaning": fact.meaning})
+        facts.append(
+            {
+                "key": fact.key,
+                "meaning": fact.meaning,
+                "canonical_template": fact.canonical_value,
+                "must_include_one_from_each_group": [list(group) for group in fact.required_term_groups],
+                "forbidden_terms": list(fact.forbidden_terms),
+            }
+        )
     for variant in rule.variants:
         for fact in variant.facts:
-            facts.append({"key": fact.key, "meaning": fact.meaning})
+            facts.append(
+                {
+                    "key": fact.key,
+                    "meaning": fact.meaning,
+                    "canonical_template": fact.canonical_value,
+                    "must_include_one_from_each_group": [list(group) for group in fact.required_term_groups],
+                    "forbidden_terms": list(fact.forbidden_terms),
+                }
+            )
     return {
         "template_id": rule.template_id,
         "complaint_meaning": rule.complaint_meaning,

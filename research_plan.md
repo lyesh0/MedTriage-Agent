@@ -1,5 +1,8 @@
 # 风险分层医疗咨询 Agent 研究计划
 
+> **历史文档。** 记录早期研究规划，当前实现状态见 [README](README.md) 和
+> [V3 设计文档](docs/v3_design.md)。
+
 > 版本：2.0<br>
 > 状态：核心环境、reward 与 smoke benchmark 已实现；正式数据和后训练待执行<br>
 > 边界：离线研究、合成数据、非临床验证

@@ -1,0 +1,25 @@
+{
+  "schema_version": "hidden-slot-sft-audit-v1",
+  "accepted": true,
+  "units": 450,
+  "sft_states": 1706,
+  "diagnoses": 35,
+  "topics": 9,
+  "splits": {
+    "train": 380,
+    "dev": 70
+  },
+  "ask_count_distribution": {
+    "3": 370,
+    "2": 66,
+    "1": 14
+  },
+  "unique_initial_messages": 201,
+  "initial_exact_duplicate_rate": 0.5533333333333333,
+  "total_asks": 1256,
+  "unique_ask_questions": 1076,
+  "ask_exact_duplicate_rate": 0.143312101910828,
+  "initial_prompt_hidden_exact_leaks": 0,
+  "unit_validation_failures": 0,
+  "failures": []
+}

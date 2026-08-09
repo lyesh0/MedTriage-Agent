@@ -1,0 +1,12 @@
+{
+  "schema_version": "hidden-slot-rl-materialization-v1",
+  "source": "data/agent_v4/formal_sft/language_dedup/units.jsonl",
+  "counts": {
+    "train": 357,
+    "dev": 66
+  },
+  "total": 423,
+  "rejected_unsafe_units": 27,
+  "triage_policy": "original_label_authoritative",
+  "ask_reward": "required_slot_gain"
+}

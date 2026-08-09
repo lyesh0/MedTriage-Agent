@@ -1,0 +1,16 @@
+{
+  "schema_version": "hidden-slot-sft-split-summary-v1",
+  "review_policy": "diagnosis_match",
+  "selected_units": 423,
+  "train_units": 357,
+  "dev_units": 66,
+  "train_states": 1351,
+  "dev_states": 251,
+  "rejected_unsafe_units": 27,
+  "formal_experiment_ready": false,
+  "limitations": [
+    "75 Huatuo deficit cases are not yet added",
+    "unsafe free-text SUBMIT targets require regeneration",
+    "current results remain a 450-source silver pipeline validation"
+  ]
+}

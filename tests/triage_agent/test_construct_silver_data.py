@@ -216,6 +216,9 @@ def test_contract_contains_expression_fields_but_no_medical_labels():
     contract = expression_contract(FAMILY_RULES[0])
     serialized = json.dumps(contract, ensure_ascii=False)
     assert "fact_expressions" in serialized
+    assert "must_include_one_from_each_group" in serialized
+    assert "canonical_template" in serialized
+    assert "无已知药物过敏" in serialized
     assert "diagnosis_id" not in serialized
     assert "triage_label" not in serialized
     assert "medication" not in serialized
@@ -289,6 +292,13 @@ def test_build_writes_split_manifest_and_resumes_without_duplication(tmp_path: P
         for split in ("train", "dev", "test")
     )
     assert generated_after_resume == 2
+
+    progress_path = output_dir / "progress.json"
+    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+    progress["prompt_version"] = "obsolete-prompt"
+    progress_path.write_text(json.dumps(progress), encoding="utf-8")
+    with pytest.raises(ValueError, match="different prompt version"):
+        build(args, client_factory=FakeClient)
 
 
 def test_build_quarantines_label_injection_without_writing_scenario(tmp_path: Path):

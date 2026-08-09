@@ -1,5 +1,8 @@
 # Consultation-Agent v2 数据与评测 Schema
 
+> **历史文档。** 本文描述 v2 schema，当前已切换到 v3。V3 schema 见
+> [三层数据架构](docs/v3_three_layer_architecture.md)。
+
 > Schema version：`consultation-agent-v2.0`<br>
 > Trace version：`consultation-trace-v2`<br>
 > 用途：离线研究，不提供真实医疗服务
@@ -220,3 +223,26 @@ pytest -q tests/triage_agent
 ```
 
 正式数据校验还必须检查 scenario ID 唯一、family 不跨 split、counterfactual pair 双向、PII 为零、gold evidence 存在、diagnosis taxonomy version 一致。
+
+## 9. v3 主动问诊扩展（叠加，不改 v2）
+
+v3 在 v2 scenario 之上新增两个字段族，用于动态停止判断与 DecisionGain：
+
+- `schema_version` 可为 `consultation-agent-v3.0`（v2 的 `consultation-agent-v2.0` 仍有效）；
+- 新增 evaluator-only 的 `decision` 块：
+  - `decision.table`：family 级决策表（`rows[].conditions` → `rows[].outcome`），字段 `decision_table_version`、`decisive_slots`；
+  - `decision.observed_facts`：`fact_id → {slot, canonical value}`，供离线评测把“已揭示事实”映射到决策表条件。
+
+`decision` 块是**评测基础设施**，与 gold 一样绝不进入模型可见 observation。
+
+信息充分性定义（冻结词表 + 本决策表内）：
+
+```python
+compatible = compatible_rows(table, observed)
+sufficient = len({row.signature() for row in compatible}) <= 1
+```
+
+新增主动问诊指标：`premature_submit_rate`、`over_ask_rate`、`stopping_accuracy`、
+`minimal_sufficient_turn_gap`、`decision_gain_per_question`、`necessary_ask_recall`、
+`redundant_question_rate`。实现见 `triage_agent/active_eval.py`，完整说明见
+[docs/active_inquiry.md](docs/active_inquiry.md)。

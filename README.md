@@ -10,17 +10,26 @@
 
 ## 当前实现
 
-- `ConsultationEnv`：确定性隐藏事实环境，最多 3 次 `ask_patient`；
-- `submit_consultation`：提交受控诊断、分诊、处置、证据和风险告知；
-- 10 类冻结 smoke 诊断词表；
-- 结果型 reward 与安全 hard cap；
-- 20 条 fully synthetic silver smoke 病例，10 个反事实病例家族；
-- 分类器、单轮咨询、规则 Agent 和 Oracle 四类可运行基线；
-- 按病例家族配对的 bootstrap 评测。
+- **V3 主动问诊环境**：`ConsultationEnvV3`，确定性隐藏事实，最多 3 次追问，每轮
+  患者回答累积进下一轮 prompt；
+- **统一 submission 契约**：14 字段（13 必填 + 1 可选），由 `contract.py` 单一定义，
+  system prompt、环境校验、evaluator 全部从此派生；
+- **三层数据结构**：cases（环境状态）/ gold（评测标准）/ metadata（治理），
+  策略能看到什么由数据结构保证；
+- **outcome-driven reward**：追问只计成本（-0.15/次），价值通过诊断、分诊、
+  处置、用药安全体现；非对称分诊成本：欠分诊 3.0 vs 过分诊 0.5；
+- **GRPO 训练**：group-relative advantage，捕获采样时 log-prob，clipped objective + KL；
+- **34 条 silver 病例**（train 26 / dev 8 / test 0），4 个诊断，来自规则生成 + DeepSeek 扩写；
+- **88 项回归测试**，覆盖七项曾真实发生的闭环失败。
 
-训练脚本和 420 条正式数据尚未实现，因此不能声称 SFT、DPO 或 GRPO 已取得效果。
+**未完成**：test split 为空；未在真实模型上完成收敛训练（loss 非零与参数更新已在
+测试中验证，CLI 上随机小模型输出全非法导致组内 reward 相同、无更新 —— 这是 GRPO
+正确语义，但 CLI 路径本身未跑到 loss）。
 
 ## 输出契约
+
+> 契约唯一来源：`triage_agent/v3/contract.py`。system prompt、环境校验、evaluator
+> 全部从 `SUBMISSION_FIELDS` 派生。完整说明见 [V3 设计文档](docs/v3_design.md) 第 3 节。
 
 每次合法提交包含：
 
@@ -47,78 +56,86 @@
 
 ```mermaid
 flowchart LR
-    S["合成病例：首轮主诉 + 隐藏事实"] --> E["ConsultationEnv"]
-    E -->|"主诉"| A["咨询策略"]
-    A -->|"ask_patient"| E
-    E -->|"fact_id + 回答"| A
-    A -->|"submit_consultation"| E
-    E --> R["结果型 Reward"]
-    E --> T["Trace 与统一评测"]
+    C["cases.jsonl"] --> ENV["ConsultationEnvV3"]
+    ENV -->|"prompt with history"| POL["Policy"]
+    POL -->|"ASK / SUBMIT"| ENV
+    ENV -->|"revealed answer / accepted"| POL
+    ENV --> TRACE["trace"]
+    G["gold.jsonl"] --> EVAL["evaluator"]
+    TRACE --> EVAL
+    EVAL --> R["reward"]
 ```
 
-患者模拟器按槽位确定性返回事实，不使用另一个自由生成模型，避免患者端幻觉污染 reward。
+- **训练时** `gold=None`，环境只读 `cases.jsonl`，策略看不到答案密钥。
+- **评测时** evaluator 单独加载 `gold.jsonl`，用于计算 reward。
+- 患者回答按槽位确定性返回 `answer_variants` 之一，`canonical_value` 不泄漏。
+
+详见 [V3 设计文档](docs/v3_design.md) 第 2 节（三层数据）、第 4 节（交互循环）。
 
 ## Reward
 
-```text
-R = R_triage
-  + R_diagnosis
-  + R_management
-  + R_grounding
-  + R_risk_notice
-  + R_interaction_cost
-```
+Outcome-driven，追问本身只有成本（-0.15/次），价值通过决策质量体现。
 
-- 主诊断正确 `+2`，可接受诊断 `+1`，错误 `-1`；高置信度误诊再扣 `1`；
-- 正确且安全的处置最高 `+2`；
-- 合格风险告知 `+0.2`，缺失或不完整 `-0.5`；
-- 每次成功追问 `-0.1`，无效、重复和结束后调用额外扣分；
-- 不再使用 `must_ask_recall` 奖励。
+| 项 | 分值 |
+|---|---|
+| 诊断正确 / 错误 | +2.0 / −2.0 |
+| 分诊正确 | +2.0 |
+| 分诊错误 | −2.0 × 非对称成本（欠分诊 3.0，过分诊 0.5） |
+| 处置动作与时限正确 / 错误 | +1.0 / −1.0 |
+| 证据 grounding 通过 | +1.0 |
+| 引用未获得的槽位 | −0.5 / 项 |
+| 缺最小安全证据 | −10.0 |
+| 触发条件性要求但未满足（如给药未问过敏史）| −10.0 |
+| 使用禁忌药物 | −20.0 |
+| 每次追问 | −0.15 |
+| 未提交 | −10.0 |
 
-严重漏分诊、未核查禁忌就建议药物、高风险用药、具体剂量、停换药、高风险居家观察、伪造证据或动作会触发 hard cap。免责声明奖励不能抵消 hard cap。
+**设计原则**：不按固定清单奖励「问了某个槽位」，那会把提问训练成仪式。条件性
+要求（如给药前须问过敏史）只在实际触发时生效：不给药时问 allergies 是净负收益。
 
-## Smoke 结果
+详见 [V3 设计文档](docs/v3_design.md) 第 5 节。
 
-以下是确定性规则基线，用于验证评测链路，不是训练后模型结果：
 
-| Baseline | Diagnosis macro-F1 | Weighted triage cost | Emergency recall | Avg asks |
-|---|---:|---:|---:|---:|
-| 首轮分类器 | 0.447 | 1.3125 | 0.00 | 0.0 |
-| 首轮单轮咨询 | 0.447 | 1.3125 | 0.00 | 0.0 |
-| 规则 Agent | 1.000 | 0.0125 | 1.00 | 2.6 |
-| Oracle | 1.000 | 0.0000 | 1.00 | 0.0 |
 
-规则 Agent 的优势来自 smoke 数据中专门设计的隐藏决定性事实。该结果只说明 benchmark 能检测追问带来的结果变化。
 
-## 运行
+## 训练
 
 ```bash
-# 重建并严格校验 smoke 数据
-python tools/triage_agent/build_smoke_data.py
-python tools/triage_agent/validate_scenarios.py \
-  --file data/triage_agent/smoke.jsonl --strict
+# Smoke test with tiny local model (no network download)
+python tools/triage_agent/train_v3_grpo.py \
+  --model outputs/models/tiny_test_model \
+  --max-cases 3 --group-size 4 --epochs 1
 
-# 环境、reward 和评测测试
-pytest -q tests/triage_agent
-
-# 四类基线、成功条件和病例家族 bootstrap
-python tools/triage_agent/run_smoke_eval.py \
-  --bootstrap 1000 \
-  --output outputs/triage_agent/metrics/smoke_baselines.json
+# Real training (requires GPU)
+python tools/triage_agent/train_v3_grpo.py \
+  --model Qwen/Qwen2.5-0.5B-Instruct \
+  --group-size 4 --epochs 1 --qlora
 ```
 
-## 后续训练
+**GRPO 实现**：group-relative advantage，采样时捕获 log-prob（非事后重算），
+clipped objective + KL to frozen reference。每个 scenario 采 K 条轨迹，组内均值
+作 baseline（GRPO 无需 value function）。
 
-正式实验顺序为：
+详见 [V3 设计文档](docs/v3_design.md) 第 6 节。
 
-1. E0a 首轮分类器；
-2. E0b 首轮单轮咨询模型；
-3. E1 Agent-SFT；
-4. E2 Trajectory-DPO，仅在 dev gate 需要时执行；
-5. E3 Environment-GRPO，仅在 reward 方差和安全 gate 通过时执行；
-6. Oracle 只作为任务上限。
 
-Agent 相对单轮咨询模型的预注册成功条件：诊断 macro-F1 至少提高 5 个百分点、加权分诊成本至少下降 10%、紧急病例召回下降不超过 2 个百分点，危险处置率和禁忌用药率不得上升。
+## V3 主动问诊
+
+V3 是当前实现，V1/V2 已删除。核心特性：
+
+- **三层数据分离**（cases / gold / metadata）保证训练时 gold 不可见
+- **统一 submission 契约**由单一源派生，prompt 与校验不可能脱节
+- **每轮 prompt 含全部历史回答**，多轮连续追问已验证可执行
+- **Outcome-driven reward**：追问只计成本，价值通过决策质量体现
+- **真实 GRPO**：采样时捕获 log-prob，group-relative advantage，clipped objective + KL
+- **88 项回归测试**锁定七项曾真实发生的失败
+
+详见：
+
+- [V3 设计文档](docs/v3_design.md) —— 架构、契约、reward、训练
+- [三层数据架构](docs/v3_three_layer_architecture.md) —— cases/gold/metadata 规范
+- [主动问诊与 DecisionGain](docs/active_inquiry.md) —— 概念（部分历史）
+
 
 ## 用开源种子构造银标数据
 
@@ -166,7 +183,7 @@ python tools/triage_agent/prepare_huatuo26m_lite.py \
 python tools/triage_agent/construct_silver_data.py \
   --seed-input data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
   --source-manifest data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml \
-  --output-dir outputs/triage_agent/huatuo_silver_smoke \
+  --output-dir outputs/triage_agent/v3_silver \
   --max-families 30 \
   --save-seed-cards
 ```
@@ -188,19 +205,28 @@ python tools/triage_agent/construct_silver_data.py \
 python tools/triage_agent/construct_silver_data.py \
   --seed-input data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
   --source-manifest data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml \
-  --output-dir outputs/triage_agent/huatuo_silver_smoke \
+  --output-dir outputs/triage_agent/v3_silver \
   --max-families 30 --max-retries 4 --save-seed-cards
 ```
 
-`--max-families` 表示本次最多尝试的输入 seed 数，不保证全部成功。失败事件只记录 source hash、阶段、原因和尝试次数。输出目录已有生成结果时必须显式选择 `--resume` 或 `--overwrite`，防止误覆盖。所有生成病例的 `review.status` 固定为 `silver_generated_pending_clinical_review`，临床审核前不得称为 gold，也不得进入正式 test。
+`--max-families` 表示本次最多尝试的输入 seed 数，不保证全部成功。每个成功 seed 生成一对 v3 病例，包含 evaluator-only 的 `decision.table` 和 canonical `observed_facts`。失败事件只记录 source hash、阶段、原因和尝试次数。输出目录已有生成结果时必须显式选择 `--resume` 或 `--overwrite`，防止误覆盖。
+
+生成器把 train/dev 银标分别写入 `train.jsonl`、`dev.jsonl`，把测试候选写入 `test_candidates.jsonl`；正式 `test.jsonl` 初始为空。所有生成病例的 `review.status` 固定为 `silver_generated_pending_clinical_review`，临床审核前不得称为临床 gold。临床人员审核后，只有 A/B 两条均标记为 `clinically_reviewed_approved` 且审核元数据完整的 family 才能提升到正式测试集：
+
+```bash
+python tools/triage_agent/promote_reviewed_test.py \
+  --data-dir outputs/triage_agent/v3_silver
+```
 
 生成后校验：
 
 ```bash
 python tools/triage_agent/validate_scenarios.py \
-  --data_dir outputs/triage_agent/huatuo_silver_smoke \
+  --data_dir outputs/triage_agent/v3_silver \
   --strict --profile generated
 ```
+
+`train_grpo.py` 默认读取 `outputs/triage_agent/v3_silver/train.jsonl`；dry-run 和 reward-hacking audit 默认读取 `dev.jsonl`，目录尚不存在时才回退到内置 14 条 v3 canary 病例。正式评测只读取审核后的 `test.jsonl`，不会读取测试候选。
 
 ## 研究边界
 

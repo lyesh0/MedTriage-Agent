@@ -238,7 +238,7 @@ DeepSeek 返回中不允许出现诊断、分诊、处置、药物或 evidence �
 python tools/triage_agent/construct_silver_data.py \
   --seed-input data/raw/huatuo26m_lite/filtered_seed_records.jsonl \
   --source-manifest data/raw/huatuo26m_lite/LICENSE_MANIFEST.yaml \
-  --output-dir outputs/triage_agent/huatuo_silver_smoke \
+  --output-dir outputs/triage_agent/v3_silver \
   --max-families 30 \
   --save-seed-cards
 ```
@@ -251,7 +251,7 @@ python tools/triage_agent/construct_silver_data.py \
 
 ```bash
 python tools/triage_agent/validate_scenarios.py \
-  --data_dir outputs/triage_agent/huatuo_silver_smoke \
+  --data_dir outputs/triage_agent/v3_silver \
   --strict --profile generated
 ```
 

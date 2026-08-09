@@ -1,0 +1,17 @@
+{
+  "units": 0,
+  "valid_units": 0,
+  "invalid_units": {},
+  "unique_scenario_ids": 0,
+  "duplicate_scenario_ids": 0,
+  "unique_source_hashes": 0,
+  "duplicate_source_hashes": 0,
+  "ask_count": 0,
+  "normalized_exact_ask_duplicate_rate": 0.0,
+  "max_fixed_question_share": 0.0,
+  "mode": "pilot",
+  "expected_jobs": 27,
+  "processed_jobs_this_command": 1,
+  "model": "deepseek-v4-flash",
+  "generator_version": "v4-seed-fewshot-1"
+}

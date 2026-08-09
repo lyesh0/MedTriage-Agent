@@ -1,0 +1,15 @@
+{
+  "schema_version": "hidden-slot-sft-split-summary-v1",
+  "review_policy": "diagnosis_match",
+  "selected_units": 450,
+  "train_units": 380,
+  "dev_units": 70,
+  "train_states": 1440,
+  "dev_states": 266,
+  "formal_experiment_ready": false,
+  "limitations": [
+    "75 Huatuo deficit cases are not yet added",
+    "triage disagreements require deterministic rule adjudication",
+    "GRPO evaluator gold and decision gain tables are not yet materialized"
+  ]
+}
