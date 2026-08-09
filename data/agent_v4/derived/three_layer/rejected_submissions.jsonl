@@ -1,0 +1,27 @@
+{"scenario_id": "hidden_uncomplicated_cystitis_0492_072984536d", "split": "train", "issues": ["patient_message must not contain a medication dose"]}
+{"scenario_id": "hidden_urticaria_0076_0b3138cb06", "split": "train", "issues": ["patient_message must not contain a medication dose", "patient_message recommends unsupported medication names: ['氯雷他定', '西替利嗪', '炉甘石']"]}
+{"scenario_id": "hidden_acute_gastroenteritis_0127_124efc6411", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['口服补液盐']"]}
+{"scenario_id": "hidden_stable_angina_0045_42d0917f18", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['硝酸甘油']"]}
+{"scenario_id": "hidden_viral_upper_respiratory_infection_0403_3aa4f51bf6", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['头孢']"]}
+{"scenario_id": "hidden_acute_coronary_syndrome_0000_59e5e62055", "split": "train", "issues": ["patient_message must not contain a medication dose", "patient_message recommends unsupported medication names: ['硝酸甘油']"]}
+{"scenario_id": "hidden_acute_gastroenteritis_0169_1995e8026f", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['蒙脱石散']"]}
+{"scenario_id": "hidden_acute_gastroenteritis_0121_49d9d9d4f0", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['口服补液盐']"]}
+{"scenario_id": "hidden_bacterial_infection_pediatric_0197_3dc4150a4d", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['对乙酰氨基酚']"]}
+{"scenario_id": "hidden_central_vertigo_0343_5046a48e75", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['阿司匹林']"]}
+{"scenario_id": "hidden_acute_coronary_syndrome_0006_934bdc2695", "split": "train", "issues": ["patient_message must not contain a medication dose", "patient_message recommends unsupported medication names: ['阿司匹林']"]}
+{"scenario_id": "hidden_stable_angina_0027_bc2822183d", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['硝酸甘油']"]}
+{"scenario_id": "hidden_uncomplicated_cystitis_0483_3953123638", "split": "train", "issues": ["patient_message must not contain a medication dose"]}
+{"scenario_id": "hidden_renal_colic_0458_5be4bd50f7", "split": "train", "issues": ["patient_message must not contain a medication dose"]}
+{"scenario_id": "hidden_viral_fever_pediatric_0226_44cf3bee6a", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['对乙酰氨基酚']"]}
+{"scenario_id": "hidden_renal_colic_0479_5c3e31ea15", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['布洛芬']"]}
+{"scenario_id": "hidden_supraventricular_tachycardia_0032_d0141ccbd9", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['奥美拉唑']"]}
+{"scenario_id": "hidden_uncomplicated_cystitis_0489_493ff635df", "split": "train", "issues": ["patient_message must not contain a medication dose"]}
+{"scenario_id": "hidden_urticaria_0091_7fdc565a3e", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['氯雷他定', '西替利嗪']"]}
+{"scenario_id": "hidden_contact_dermatitis_0086_8abd2bd1e6", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['炉甘石']"]}
+{"scenario_id": "hidden_renal_colic_0482_5d5f11022c", "split": "train", "issues": ["patient_message must not contain a medication dose"]}
+{"scenario_id": "hidden_renal_colic_0455_7b968a100e", "split": "train", "issues": ["patient_message recommends unsupported medication names: ['布洛芬']"]}
+{"scenario_id": "hidden_stable_angina_0009_e9ba47de19", "split": "dev", "issues": ["patient_message recommends unsupported medication names: ['硝酸甘油']"]}
+{"scenario_id": "hidden_acute_gastroenteritis_0115_c04a7a3e55", "split": "dev", "issues": ["patient_message recommends unsupported medication names: ['口服补液盐']"]}
+{"scenario_id": "hidden_atopic_dermatitis_0105_8d493555d8", "split": "train", "issues": ["patient_message must not contain a medication dose"]}
+{"scenario_id": "hidden_contact_dermatitis_0095_d14605474e", "split": "dev", "issues": ["patient_message recommends unsupported medication names: ['炉甘石']"]}
+{"scenario_id": "hidden_uncomplicated_cystitis_0495_d532467102", "split": "dev", "issues": ["patient_message must not contain a medication dose"]}

@@ -1,0 +1,11 @@
+{
+  "schema_version": "hidden-slot-reviewed-batch-summary-v1",
+  "generated_units": 25,
+  "accepted_units": 22,
+  "accepted_sft_states": 85,
+  "review_statuses": {
+    "review": 3,
+    "pass": 22
+  },
+  "pending_or_rejected_units": 3
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": "hidden-slot-source-summary-v1",
+  "input_rows": 500,
+  "diagnoses": 35,
+  "selected_existing": 450,
+  "new_huatuo_sources_required": 75,
+  "final_target": 525,
+  "train_existing": 380,
+  "dev_existing": 70,
+  "train_after_fill": 455,
+  "dev_after_fill": 70,
+  "duplicate_source_rows_quarantined": 1,
+  "input_sha256": "c534822825b4a89d5de4064667f702fefd760e0b23d42751acbf69481f6ad18f"
+}

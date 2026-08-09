@@ -1,0 +1,15 @@
+{
+  "schema_version": "hidden-slot-shard-merge-v1",
+  "source_roots": [
+    "data/agent_v4/formal_sft/generated",
+    "data/agent_v4/formal_sft/shards/part_01",
+    "data/agent_v4/formal_sft/shards/part_02",
+    "data/agent_v4/formal_sft/shards/part_03",
+    "data/agent_v4/formal_sft/shards/part_04",
+    "data/agent_v4/formal_sft/shards/retry_01",
+    "data/agent_v4/formal_sft/shards/retry_02"
+  ],
+  "units": 450,
+  "sft_states": 1706,
+  "quarantine_rows": 19
+}
